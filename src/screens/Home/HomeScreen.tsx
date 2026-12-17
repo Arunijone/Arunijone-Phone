@@ -1,16 +1,18 @@
 import React, {useEffect, useState} from 'react';
-import {Modal, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Modal, Pressable, StyleSheet, Text, ToastAndroid, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {AppIcon, Dimensions, Spacing, Typography, useTheme} from '../../theme';
+import {AppIcon, Spacing, Typography, useTheme} from '../../theme';
 import {SearchPill} from '../../components/common/SearchPill';
 import {BottomNavBar, HomeTab} from '../../components/navigation/BottomNavBar';
 import {RecentsTab} from '../Recents/RecentsTab';
 import {ContactsTab} from '../Contacts/ContactsTab';
+import {DialerScreen} from '../Keypad/DialerScreen';
 import {ConfirmDialog} from '../../components/common/ConfirmDialog';
-import {CallLogBridge} from '../../services/NativeBridges';
+import {CallLogBridge, SystemBridge} from '../../services/NativeBridges';
 import {useApp} from '../../context/AppContext';
 
 interface HomeScreenProps {
+  initialTab?: 'recents' | 'contacts';
   onOpenContact: (contactId: string) => void;
   onCreateContact: (phone?: string) => void;
   onOpenDialpad: () => void;
@@ -19,6 +21,7 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
+  initialTab = 'recents',
   onOpenContact,
   onCreateContact,
   onOpenDialpad,
@@ -29,9 +32,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const insets = useSafeAreaInsets();
   const {refreshAll} = useApp();
 
-  const [tab, setTab] = useState<HomeTab>('recents');
+  const [tab, setTab] = useState<HomeTab>(initialTab);
   const [query, setQuery] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
@@ -40,17 +43,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, [query, tab]);
 
+  const handleVoiceSearch = async () => {
+    const spoken = await SystemBridge.startVoiceSearch();
+    if (spoken) {
+      setQuery(spoken);
+    }
+  };
+
   return (
     <View
       style={[
         styles.root,
         {backgroundColor: colors.surface, paddingTop: insets.top},
       ]}>
-      <SearchPill
-        query={query}
-        onChangeQuery={setQuery}
-        onMenuPress={() => setMenuOpen(true)}
-      />
+      {tab !== 'keypad' ? (
+        <SearchPill
+          query={query}
+          onChangeQuery={setQuery}
+          onMenuPress={() => setDrawerOpen(true)}
+          onVoicePress={handleVoiceSearch}
+        />
+      ) : null}
 
       <View style={styles.content}>
         {tab === 'recents' ? (
@@ -60,11 +73,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             onAddContact={phone => onCreateContact(phone)}
             onAddFavorite={() => setTab('contacts')}
           />
-        ) : (
+        ) : tab === 'contacts' ? (
           <ContactsTab
             query={query}
             onOpenContact={onOpenContact}
             onCreateContact={() => onCreateContact()}
+          />
+        ) : (
+          <DialerScreen
+            embedded
+            onBack={() => setTab('recents')}
+            onGoContacts={() => setTab('contacts')}
+            onAddContact={phone => onCreateContact(phone)}
           />
         )}
       </View>
@@ -72,10 +92,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <BottomNavBar
         activeTab={tab}
         onSelectTab={next => {
-          if (next === 'keypad') {
-            onOpenDialpad();
-            return;
-          }
           setTab(next);
           if (next === 'recents') {
             setQuery('');
@@ -84,54 +100,86 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       />
 
       <Modal
-        visible={menuOpen}
+        visible={drawerOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}>
+        onRequestClose={() => setDrawerOpen(false)}>
         <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setMenuOpen(false)}>
-          <View
+          style={styles.drawerBackdrop}
+          onPress={() => setDrawerOpen(false)}>
+          <Pressable
             style={[
-              styles.dropdown,
+              styles.drawerPanel,
               {
-                top: insets.top + 56,
-                backgroundColor: colors.surfaceContainerHigh,
+                backgroundColor: colors.surfaceContainerLow,
+                paddingTop: insets.top + 20,
+                paddingBottom: Math.max(insets.bottom, 24),
               },
-            ]}>
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.headlineSmall,
+                styles.drawerTitle,
+                {color: colors.onSurface},
+              ]}>
+              Phone
+            </Text>
+
             <Pressable
               onPress={() => {
-                setMenuOpen(false);
-                setConfirmClear(true);
-              }}
-              android_ripple={{color: colors.outlineVariant}}
-              style={styles.dropdownItem}>
-              <AppIcon
-                name="delete_sweep"
-                size={20}
-                color={colors.onSurfaceVariant}
-              />
-              <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
-                Clear call history
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
+                setDrawerOpen(false);
                 onOpenSettings();
               }}
               android_ripple={{color: colors.outlineVariant}}
-              style={styles.dropdownItem}>
+              style={styles.drawerItem}>
               <AppIcon
                 name="settings"
-                size={20}
+                size={22}
                 color={colors.onSurfaceVariant}
               />
               <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
                 Settings
               </Text>
             </Pressable>
-          </View>
+
+            <Pressable
+              onPress={() => {
+                setDrawerOpen(false);
+                setConfirmClear(true);
+              }}
+              android_ripple={{color: colors.outlineVariant}}
+              style={styles.drawerItem}>
+              <AppIcon
+                name="delete_sweep"
+                size={22}
+                color={colors.onSurfaceVariant}
+              />
+              <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                Clear call history
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setDrawerOpen(false);
+                ToastAndroid.show(
+                  'Grant Contacts & Default Phone permissions in Settings',
+                  ToastAndroid.LONG,
+                );
+              }}
+              android_ripple={{color: colors.outlineVariant}}
+              style={styles.drawerItem}>
+              <AppIcon
+                name="help"
+                size={22}
+                color={colors.onSurfaceVariant}
+              />
+              <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                Help and feedback
+              </Text>
+            </Pressable>
+          </Pressable>
         </Pressable>
       </Modal>
 
@@ -160,36 +208,27 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
-  fabWrapper: {
-    position: 'absolute',
-    right: Spacing.lg,
-    width: Dimensions.fabSize,
-    height: Dimensions.fabSize,
-    borderRadius: Dimensions.fabRadius,
-    overflow: 'hidden',
-    elevation: 4,
-  },
-  fabPressable: {
+  drawerBackdrop: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    flexDirection: 'row',
   },
-  menuBackdrop: {
-    flex: 1,
+  drawerPanel: {
+    width: '78%',
+    maxWidth: 320,
+    height: '100%',
+    paddingHorizontal: Spacing.md,
   },
-  dropdown: {
-    position: 'absolute',
-    right: Spacing.lg,
-    minWidth: 210,
-    borderRadius: 16,
-    paddingVertical: Spacing.xs,
-    elevation: 8,
+  drawerTitle: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.xl,
   },
-  dropdownItem: {
+  drawerItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
+    gap: Spacing.lg,
     paddingHorizontal: Spacing.lg,
-    paddingVertical: 12,
+    paddingVertical: 15,
+    borderRadius: 24,
   },
 });

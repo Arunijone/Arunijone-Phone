@@ -1,17 +1,20 @@
 import React, {useEffect, useState} from 'react';
 import {
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   ToastAndroid,
   View,
 } from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   AppIcon,
+  BrandLogo,
   Dimensions,
   IconName,
   Spacing,
@@ -43,9 +46,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const [accounts, setAccounts] = useState<ContactAccount[]>([]);
   const [messagingApps, setMessagingApps] = useState<MessagingAppInfo[]>([]);
-  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [appVersion, setAppVersion] = useState('1.0');
   const [backingUp, setBackingUp] = useState(false);
 
+  const [subModal, setSubModal] = useState<
+    'display' | 'sounds' | 'quick_responses' | null
+  >(null);
   const [choiceModal, setChoiceModal] = useState<{
     title: string;
     options: ChoiceOption<any>[];
@@ -93,13 +99,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const themeLabel = (t: ThemeMode) =>
     t === 'system' ? 'System default' : t === 'light' ? 'Light' : 'Dark';
-
   const sortLabel = (o: NameOrder) =>
     o === 'givenFirst' ? 'First name' : 'Last name';
-
   const formatLabel = (o: NameOrder) =>
     o === 'givenFirst' ? 'First name first' : 'Last name first';
-
   const keepLabel = (k: number) =>
     k === 0 ? 'Keep all' : k === 1 ? 'Keep 1 file' : `Keep ${k} files`;
 
@@ -120,6 +123,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style={styles.backBtn}>
           <AppIcon name="arrow_back" size={24} color={colors.onSurface} />
         </Pressable>
+        <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+          Settings
+        </Text>
       </View>
 
       <ScrollView
@@ -127,24 +133,150 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           styles.scrollContent,
           {paddingBottom: Math.max(insets.bottom, 24)},
         ]}>
-        <Text
-          style={[
-            Typography.headlineMedium,
-            styles.pageTitle,
-            {color: colors.onSurface},
-          ]}>
-          Settings
-        </Text>
-
-        {/* --- Backup --- */}
-        <ListHeader title="Backup" />
+        {/* --- Call Assist --- */}
+        <ListHeader title="Call Assist" />
         <SegmentedGroup>
           <ToggleRow
             index={0}
-            count={settings.backupEnabled && settings.backupFolderUri ? 5 : 2}
+            count={1}
+            icon="campaign"
+            title="Caller ID and spam"
+            summary={
+              isDefaultDialer
+                ? 'Block commercial advertising (400) calls'
+                : 'Set as default phone app to enable call screening'
+            }
+            checked={settings.blockCommercialCalls}
+            onChange={v => updateSettings({blockCommercialCalls: v})}
+          />
+        </SegmentedGroup>
+
+        {/* --- General (Exact Google Phone Order) --- */}
+        <ListHeader title="General" />
+        <SegmentedGroup>
+          <SettingRow
+            index={0}
+            count={7}
+            icon="accessibility"
+            title="Accessibility"
+            summary="System hearing aid & accessibility settings"
+            onPress={() => SystemBridge.openCallingAccountsSettings()}
+          />
+          <SettingRow
+            index={1}
+            count={7}
+            icon="block"
+            title="Blocked numbers"
+            summary="Manage numbers you won't receive calls from"
+            onPress={onBlockedNumbers}
+          />
+          <SettingRow
+            index={2}
+            count={7}
+            icon="sim_card"
+            title="Calling accounts"
+            summary="SIM preferences, call forwarding, call waiting"
+            onPress={() => SystemBridge.openCallingAccountsSettings()}
+          />
+          <SettingRow
+            index={3}
+            count={7}
+            icon="sort"
+            title="Display options"
+            summary={`${sortLabel(settings.sortOrder)} · ${themeLabel(settings.theme)}`}
+            onPress={() => setSubModal('display')}
+          />
+          <SettingRow
+            index={4}
+            count={7}
+            icon="message"
+            title="Quick responses"
+            summary="Edit messages for declining incoming calls"
+            onPress={() => setSubModal('quick_responses')}
+          />
+          <SettingRow
+            index={5}
+            count={7}
+            icon="volume_up"
+            title="Sounds and vibration"
+            summary={`Dialpad tones ${settings.dialpadTones ? 'on' : 'off'} · Vibration ${settings.dialpadVibration ? 'on' : 'off'}`}
+            onPress={() => setSubModal('sounds')}
+          />
+          <SettingRow
+            index={6}
+            count={7}
+            icon="voicemail"
+            title="Voicemail"
+            summary="Carrier voicemail settings"
+            onPress={() => SystemBridge.openVoicemailSettings()}
+          />
+        </SegmentedGroup>
+
+        {/* --- Connected Apps --- */}
+        {messagingApps.length > 0 ? (
+          <>
+            <ListHeader title="Connected apps" />
+            <SegmentedGroup>
+              {messagingApps.map((app, idx) => {
+                const shown = !settings.hiddenMessagingApps.includes(app.id);
+                return (
+                  <SegmentedItem
+                    key={app.id}
+                    index={idx}
+                    count={messagingApps.length}
+                    onPress={() => {
+                      const next = !shown;
+                      const nextHidden = next
+                        ? settings.hiddenMessagingApps.filter(id => id !== app.id)
+                        : [...settings.hiddenMessagingApps, app.id];
+                      updateSettings({hiddenMessagingApps: nextHidden});
+                    }}>
+                    <View style={styles.row}>
+                      <View style={styles.rowIcon}>
+                        <BrandLogo id={app.id} size={24} />
+                      </View>
+                      <View style={styles.rowText}>
+                        <Text
+                          style={[
+                            Typography.bodyLarge,
+                            {color: colors.onSurface},
+                          ]}>
+                          {app.label}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={shown}
+                        onValueChange={next => {
+                          const nextHidden = next
+                            ? settings.hiddenMessagingApps.filter(
+                                id => id !== app.id,
+                              )
+                            : [...settings.hiddenMessagingApps, app.id];
+                          updateSettings({hiddenMessagingApps: nextHidden});
+                        }}
+                        trackColor={{
+                          false: colors.surfaceContainerHighest,
+                          true: colors.primary,
+                        }}
+                        thumbColor={shown ? colors.onPrimary : colors.outline}
+                      />
+                    </View>
+                  </SegmentedItem>
+                );
+              })}
+            </SegmentedGroup>
+          </>
+        ) : null}
+
+        {/* --- Backup & Contacts --- */}
+        <ListHeader title="Contacts & Backup" />
+        <SegmentedGroup>
+          <ToggleRow
+            index={0}
+            count={settings.backupEnabled && settings.backupFolderUri ? 6 : 4}
             icon="backup"
             title="Automatic backup"
-            summary="Saves your contacts as a .vcf file in a folder whenever they change and once a day."
+            summary="Save contacts as .vcf to a local folder"
             checked={Boolean(settings.backupEnabled && settings.backupFolderUri)}
             onChange={on => {
               if (on && !settings.backupFolderUri) {
@@ -161,15 +293,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <>
               <SettingRow
                 index={1}
-                count={5}
+                count={6}
                 icon="folder"
-                title="Folder"
+                title="Backup folder"
                 summary={settings.backupFolderName || 'Selected folder'}
                 onPress={handlePickBackupFolder}
               />
               <SettingRow
                 index={2}
-                count={5}
+                count={6}
                 icon="inventory_2"
                 title="Keep backups"
                 summary={keepLabel(settings.backupKeep)}
@@ -187,23 +319,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               />
               <SettingRow
                 index={3}
-                count={5}
-                icon="history"
-                title="Last backup"
-                summary={
-                  settings.lastBackupError
-                    ? settings.lastBackupError
-                    : settings.lastBackupFile
-                    ? `${settings.lastBackupCount} contacts · ${settings.lastBackupFile}`
-                    : 'Never'
-                }
-              />
-              <SettingRow
-                index={4}
-                count={5}
+                count={6}
                 icon="save"
                 title="Back up now"
-                summary="Use Import contacts to restore from a .vcf file"
+                summary={
+                  settings.lastBackupFile
+                    ? `Last: ${settings.lastBackupCount} contacts (${settings.lastBackupFile})`
+                    : 'Tap to run backup'
+                }
                 disabled={backingUp}
                 onPress={() => handleRunBackup()}
               />
@@ -211,66 +334,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           ) : (
             <SettingRow
               index={1}
-              count={2}
+              count={4}
               icon="folder"
-              title="Folder"
+              title="Backup folder"
               summary="Choose a folder"
               onPress={handlePickBackupFolder}
             />
           )}
-        </SegmentedGroup>
-
-        {/* --- Contacts --- */}
-        <ListHeader title="Contacts" />
-        <SegmentedGroup>
           <SettingRow
-            index={0}
-            count={5}
-            icon="sort"
-            title="Sort by"
-            summary={sortLabel(settings.sortOrder)}
-            onPress={() =>
-              setChoiceModal({
-                title: 'Sort by',
-                options: [
-                  {value: 'givenFirst', label: 'First name'},
-                  {value: 'familyFirst', label: 'Last name'},
-                ],
-                selected: settings.sortOrder,
-                onSelect: v => updateSettings({sortOrder: v}),
-              })
-            }
-          />
-          <SettingRow
-            index={1}
-            count={5}
-            icon="badge"
-            title="Name format"
-            summary={formatLabel(settings.nameFormat)}
-            onPress={() =>
-              setChoiceModal({
-                title: 'Name format',
-                options: [
-                  {value: 'givenFirst', label: 'First name first'},
-                  {value: 'familyFirst', label: 'Last name first'},
-                ],
-                selected: settings.nameFormat,
-                onSelect: v => updateSettings({nameFormat: v}),
-              })
-            }
-          />
-          <ToggleRow
-            index={2}
-            count={5}
-            icon="face"
-            title="Prefer nicknames"
-            summary="Show a contact's nickname instead of their full name"
-            checked={settings.preferNicknames}
-            onChange={v => updateSettings({preferNicknames: v})}
-          />
-          <SettingRow
-            index={3}
-            count={5}
+            index={settings.backupEnabled && settings.backupFolderUri ? 4 : 2}
+            count={settings.backupEnabled && settings.backupFolderUri ? 6 : 4}
             icon="download"
             title="Import contacts"
             onPress={async () => {
@@ -285,8 +358,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             }}
           />
           <SettingRow
-            index={4}
-            count={5}
+            index={settings.backupEnabled && settings.backupFolderUri ? 5 : 3}
+            count={settings.backupEnabled && settings.backupFolderUri ? 6 : 4}
             icon="upload"
             title="Export contacts"
             onPress={async () => {
@@ -363,129 +436,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </>
         ) : null}
 
-        {/* --- Calls --- */}
-        <ListHeader title="Calls" />
-        <SegmentedGroup>
-          <ToggleRow
-            index={0}
-            count={isDefaultDialer ? 6 : 4}
-            icon="volume_up"
-            title="Dialpad tones"
-            checked={settings.dialpadTones}
-            onChange={v => updateSettings({dialpadTones: v})}
-          />
-          <ToggleRow
-            index={1}
-            count={isDefaultDialer ? 6 : 4}
-            icon="vibration"
-            title="Dialpad vibration"
-            checked={settings.dialpadVibration}
-            onChange={v => updateSettings({dialpadVibration: v})}
-          />
-          {isDefaultDialer ? (
-            <>
-              <ToggleRow
-                index={2}
-                count={6}
-                icon="campaign"
-                title="Block advertising calls"
-                summary="Automatically reject sales calls from 400 numbers"
-                checked={settings.blockCommercialCalls}
-                onChange={v => updateSettings({blockCommercialCalls: v})}
-              />
-              <SettingRow
-                index={3}
-                count={6}
-                icon="block"
-                title="Blocked numbers"
-                summary="Manage numbers you won't receive calls from"
-                onPress={onBlockedNumbers}
-              />
-            </>
-          ) : null}
-          <SettingRow
-            index={isDefaultDialer ? 4 : 2}
-            count={isDefaultDialer ? 6 : 4}
-            icon="voicemail"
-            title="Voicemail"
-            summary="Carrier voicemail settings"
-            onPress={() => SystemBridge.openVoicemailSettings()}
-          />
-          <SettingRow
-            index={isDefaultDialer ? 5 : 3}
-            count={isDefaultDialer ? 6 : 4}
-            icon="sim_card"
-            title="Calling accounts"
-            summary="SIM preferences, call forwarding, call waiting"
-            onPress={() => SystemBridge.openCallingAccountsSettings()}
-          />
-        </SegmentedGroup>
-
-        {/* --- Chat buttons --- */}
-        {messagingApps.length > 0 ? (
-          <>
-            <ListHeader title="Chat buttons" />
-            <SegmentedGroup>
-              {messagingApps.map((app, idx) => {
-                const shown = !settings.hiddenMessagingApps.includes(app.id);
-                return (
-                  <ToggleRow
-                    key={app.id}
-                    index={idx}
-                    count={messagingApps.length}
-                    icon="message"
-                    title={app.label}
-                    checked={shown}
-                    onChange={next => {
-                      const nextHidden = next
-                        ? settings.hiddenMessagingApps.filter(
-                            id => id !== app.id,
-                          )
-                        : [...settings.hiddenMessagingApps, app.id];
-                      updateSettings({hiddenMessagingApps: nextHidden});
-                    }}
-                  />
-                );
-              })}
-            </SegmentedGroup>
-          </>
-        ) : null}
-
-        {/* --- Appearance --- */}
-        <ListHeader title="Appearance" />
-        <SegmentedGroup>
-          <SettingRow
-            index={0}
-            count={Number(Platform.Version) >= 31 ? 2 : 1}
-            icon="dark_mode"
-            title="Theme"
-            summary={themeLabel(settings.theme)}
-            onPress={() =>
-              setChoiceModal({
-                title: 'Theme',
-                options: [
-                  {value: 'system', label: 'System default'},
-                  {value: 'light', label: 'Light'},
-                  {value: 'dark', label: 'Dark'},
-                ],
-                selected: settings.theme,
-                onSelect: v => updateSettings({theme: v}),
-              })
-            }
-          />
-          {Number(Platform.Version) >= 31 ? (
-            <ToggleRow
-              index={1}
-              count={2}
-              icon="palette"
-              title="Dynamic color"
-              summary="Use wallpaper colors"
-              checked={settings.dynamicColor}
-              onChange={v => updateSettings({dynamicColor: v})}
-            />
-          ) : null}
-        </SegmentedGroup>
-
         {/* --- About --- */}
         <ListHeader title="About" />
         <SegmentedGroup>
@@ -498,6 +448,209 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
         </SegmentedGroup>
       </ScrollView>
+
+      {/* --- Display Options Modal --- */}
+      <Modal
+        visible={subModal === 'display'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Display options
+            </Text>
+            <SegmentedGroup>
+              <SettingRow
+                index={0}
+                count={Number(Platform.Version) >= 31 ? 5 : 4}
+                icon="sort"
+                title="Sort by"
+                summary={sortLabel(settings.sortOrder)}
+                onPress={() =>
+                  setChoiceModal({
+                    title: 'Sort by',
+                    options: [
+                      {value: 'givenFirst', label: 'First name'},
+                      {value: 'familyFirst', label: 'Last name'},
+                    ],
+                    selected: settings.sortOrder,
+                    onSelect: v => updateSettings({sortOrder: v}),
+                  })
+                }
+              />
+              <SettingRow
+                index={1}
+                count={Number(Platform.Version) >= 31 ? 5 : 4}
+                icon="badge"
+                title="Name format"
+                summary={formatLabel(settings.nameFormat)}
+                onPress={() =>
+                  setChoiceModal({
+                    title: 'Name format',
+                    options: [
+                      {value: 'givenFirst', label: 'First name first'},
+                      {value: 'familyFirst', label: 'Last name first'},
+                    ],
+                    selected: settings.nameFormat,
+                    onSelect: v => updateSettings({nameFormat: v}),
+                  })
+                }
+              />
+              <ToggleRow
+                index={2}
+                count={Number(Platform.Version) >= 31 ? 5 : 4}
+                icon="face"
+                title="Prefer nicknames"
+                checked={settings.preferNicknames}
+                onChange={v => updateSettings({preferNicknames: v})}
+              />
+              <SettingRow
+                index={3}
+                count={Number(Platform.Version) >= 31 ? 5 : 4}
+                icon="dark_mode"
+                title="Choose theme"
+                summary={themeLabel(settings.theme)}
+                onPress={() =>
+                  setChoiceModal({
+                    title: 'Choose theme',
+                    options: [
+                      {value: 'system', label: 'System default'},
+                      {value: 'light', label: 'Light'},
+                      {value: 'dark', label: 'Dark'},
+                    ],
+                    selected: settings.theme,
+                    onSelect: v => updateSettings({theme: v}),
+                  })
+                }
+              />
+              {Number(Platform.Version) >= 31 ? (
+                <ToggleRow
+                  index={4}
+                  count={5}
+                  icon="palette"
+                  title="Dynamic color"
+                  summary="Use wallpaper colors"
+                  checked={settings.dynamicColor}
+                  onChange={v => updateSettings({dynamicColor: v})}
+                />
+              ) : null}
+            </SegmentedGroup>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* --- Sounds & Vibration Modal --- */}
+      <Modal
+        visible={subModal === 'sounds'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Sounds and vibration
+            </Text>
+            <SegmentedGroup>
+              <ToggleRow
+                index={0}
+                count={2}
+                icon="volume_up"
+                title="Dialpad tones"
+                checked={settings.dialpadTones}
+                onChange={v => updateSettings({dialpadTones: v})}
+              />
+              <ToggleRow
+                index={1}
+                count={2}
+                icon="vibration"
+                title="Dialpad vibration"
+                checked={settings.dialpadVibration}
+                onChange={v => updateSettings({dialpadVibration: v})}
+              />
+            </SegmentedGroup>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* --- Quick Responses Modal --- */}
+      <Modal
+        visible={subModal === 'quick_responses'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Quick responses
+            </Text>
+            <View style={styles.qrList}>
+              {(settings.quickResponses || []).map((msg, i) => (
+                <TextInput
+                  key={i}
+                  value={msg}
+                  onChangeText={val => {
+                    const next = [...settings.quickResponses];
+                    next[i] = val;
+                    updateSettings({quickResponses: next});
+                  }}
+                  style={[
+                    Typography.bodyLarge,
+                    styles.qrInput,
+                    {
+                      color: colors.onSurface,
+                      borderColor: colors.outline,
+                      backgroundColor: colors.surfaceContainer,
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {choiceModal ? (
         <ChoiceDialog
@@ -605,8 +758,10 @@ const styles = StyleSheet.create({
   },
   topBar: {
     height: Dimensions.topAppBarHeight,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: Spacing.sm,
+    gap: Spacing.sm,
   },
   backBtn: {
     width: 48,
@@ -617,10 +772,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingTop: Spacing.xs,
-  },
-  pageTitle: {
-    paddingHorizontal: Spacing.xl,
-    paddingBottom: Spacing.sm,
   },
   row: {
     flexDirection: 'row',
@@ -635,5 +786,25 @@ const styles = StyleSheet.create({
   },
   rowText: {
     flex: 1,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: Spacing.xl,
+    paddingHorizontal: Spacing.lg,
+  },
+  qrList: {
+    gap: Spacing.md,
+  },
+  qrInput: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
 });

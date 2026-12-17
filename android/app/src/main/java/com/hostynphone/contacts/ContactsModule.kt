@@ -5,13 +5,17 @@ import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.*
+import android.util.Base64
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import com.facebook.react.bridge.*
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -23,6 +27,7 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
     private var folderPromise: Promise? = null
     private var importPromise: Promise? = null
     private var exportPromise: Promise? = null
+    private var photoPromise: Promise? = null
 
     init {
         reactContext.addActivityEventListener(this)
@@ -460,10 +465,18 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
                 }
             }
 
+            val hasNewPhoto = data.hasKey("photoBase64") && !data.isNull("photoBase64") &&
+                data.getString("photoBase64").orEmpty().isNotEmpty()
+
             if (rawContactId != null) {
+                val sel = if (hasNewPhoto) {
+                    "${ContactsContract.Data.RAW_CONTACT_ID} = ?"
+                } else {
+                    "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} != '${Photo.CONTENT_ITEM_TYPE}'"
+                }
                 ops.add(
                     ContentProviderOperation.newDelete(ContactsContract.Data.CONTENT_URI)
-                        .withSelection("${ContactsContract.Data.RAW_CONTACT_ID} = ?", arrayOf(rawContactId.toString()))
+                        .withSelection(sel, arrayOf(rawContactId.toString()))
                         .build()
                 )
             } else {
@@ -485,6 +498,18 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
                     b.withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
                 }
                 return b
+            }
+
+            if (hasNewPhoto) {
+                try {
+                    val bytes = Base64.decode(data.getString("photoBase64"), Base64.DEFAULT)
+                    ops.add(
+                        addDataOp()
+                            .withValue(ContactsContract.Data.MIMETYPE, Photo.CONTENT_ITEM_TYPE)
+                            .withValue(Photo.PHOTO, bytes)
+                            .build()
+                    )
+                } catch (_: Exception) {}
             }
 
             val given = data.getString("givenName").orEmpty()
@@ -697,6 +722,21 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun pickContactPhoto(promise: Promise) {
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.resolve(null)
+            return
+        }
+        photoPromise = promise
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        activity.startActivityForResult(Intent.createChooser(intent, "Select profile photo"), REQ_PHOTO)
+    }
+
+    @ReactMethod
     fun pickRingtone(currentUri: String?, promise: Promise) {
         val activity = reactContext.currentActivity
         if (activity == null) {
@@ -883,6 +923,40 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
                 }
                 importPromise = null
             }
+            REQ_PHOTO -> {
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri != null) {
+                    try {
+                        val bmp = reactContext.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it)
+                        }
+                        if (bmp != null) {
+                            val maxDim = 512
+                            val scale = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height, 1f)
+                            val scaled = Bitmap.createScaledBitmap(
+                                bmp,
+                                (bmp.width * scale).toInt().coerceAtLeast(1),
+                                (bmp.height * scale).toInt().coerceAtLeast(1),
+                                true
+                            )
+                            val baos = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                            photoPromise?.resolve(Arguments.createMap().apply {
+                                putString("uri", uri.toString())
+                                putString("base64", b64)
+                            })
+                        } else {
+                            photoPromise?.resolve(null)
+                        }
+                    } catch (_: Exception) {
+                        photoPromise?.resolve(null)
+                    }
+                } else {
+                    photoPromise?.resolve(null)
+                }
+                photoPromise = null
+            }
         }
     }
 
@@ -893,5 +967,6 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
         private const val REQ_FOLDER = 4103
         private const val REQ_EXPORT = 4104
         private const val REQ_IMPORT = 4105
+        private const val REQ_PHOTO = 4106
     }
 }

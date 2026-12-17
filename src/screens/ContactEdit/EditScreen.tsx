@@ -1,7 +1,9 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +17,11 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {AppIcon, Dimensions, Spacing, Typography, useTheme} from '../../theme';
 import {useApp} from '../../context/AppContext';
 import {ContactAccount, TypedValue} from '../../types';
+import {
+  COUNTRY_CODES,
+  CountryCode,
+  detectCountryFromNumber,
+} from '../../constants/countries';
 import {ContactsBridge} from '../../services/NativeBridges';
 import {ContactAvatar} from '../../components/contacts/ContactAvatar';
 
@@ -45,14 +52,27 @@ export const EditScreen: React.FC<EditScreenProps> = ({
   const [jobTitle, setJobTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+
   const [phones, setPhones] = useState<TypedValue[]>(
-    initialPhone ? [{value: initialPhone, type: 2, label: 'Mobile'}] : [{value: '', type: 2, label: 'Mobile'}],
+    initialPhone
+      ? [{value: initialPhone, type: 2, label: 'Mobile'}]
+      : [{value: '', type: 2, label: 'Mobile'}],
   );
-  const [emails, setEmails] = useState<TypedValue[]>([{value: '', type: 1, label: 'Home'}]);
+  const [phoneCountries, setPhoneCountries] = useState<CountryCode[]>([
+    detectCountryFromNumber(initialPhone || ''),
+  ]);
+  const [countryPickerIdx, setCountryPickerIdx] = useState<number | null>(null);
+  const [countrySearch, setCountrySearch] = useState('');
+
+  const [emails, setEmails] = useState<TypedValue[]>([
+    {value: '', type: 1, label: 'Home'},
+  ]);
   const [addresses, setAddresses] = useState<TypedValue[]>([]);
   const [websites, setWebsites] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<ContactAccount[]>([]);
-  const [selectedAccount, setSelectedAccount] = useState<ContactAccount | null>(null);
+  const [selectedAccount, setSelectedAccount] =
+    useState<ContactAccount | null>(null);
   const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
@@ -72,10 +92,13 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           setJobTitle(d.jobTitle || '');
           setNotes(d.notes || '');
           setPhotoUri(d.photoUri);
-          setPhones(
+          const loadedPhones =
             d.phones.length > 0
               ? d.phones
-              : [{value: '', type: 2, label: 'Mobile'}],
+              : [{value: '', type: 2, label: 'Mobile'}];
+          setPhones(loadedPhones);
+          setPhoneCountries(
+            loadedPhones.map(p => detectCountryFromNumber(p.value)),
           );
           setEmails(
             d.emails.length > 0
@@ -84,7 +107,12 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           );
           setAddresses(d.addresses || []);
           setWebsites(d.websites || []);
-          if (d.nickname || d.addresses.length > 0 || d.websites.length > 0 || d.notes) {
+          if (
+            d.nickname ||
+            d.addresses.length > 0 ||
+            d.websites.length > 0 ||
+            d.notes
+          ) {
             setShowMore(true);
           }
         }
@@ -93,8 +121,65 @@ export const EditScreen: React.FC<EditScreenProps> = ({
     }
   }, [contactId]);
 
+  const filteredCountries = useMemo(() => {
+    const q = countrySearch.trim().toLowerCase();
+    if (!q) {
+      return COUNTRY_CODES;
+    }
+    return COUNTRY_CODES.filter(
+      c =>
+        c.name.toLowerCase().includes(q) ||
+        c.dialCode.includes(q) ||
+        c.iso.toLowerCase().includes(q),
+    );
+  }, [countrySearch]);
+
+  const handlePickPhoto = async () => {
+    const picked = await ContactsBridge.pickContactPhoto();
+    if (picked) {
+      setPhotoUri(picked.uri);
+      setPhotoBase64(picked.base64);
+    }
+  };
+
+  const handleSelectCountry = (idx: number, country: CountryCode) => {
+    const nextCountries = [...phoneCountries];
+    nextCountries[idx] = country;
+    setPhoneCountries(nextCountries);
+
+    const currentVal = phones[idx]?.value?.trim() || '';
+    const oldCode = phoneCountries[idx]?.dialCode || '';
+    let localPart = currentVal;
+    if (currentVal.startsWith(oldCode)) {
+      localPart = currentVal.slice(oldCode.length).trim();
+    } else if (currentVal.startsWith('+')) {
+      localPart = currentVal.replace(/^\+\d+\s*/, '');
+    }
+    const nextPhones = [...phones];
+    nextPhones[idx] = {
+      ...nextPhones[idx],
+      value: localPart ? `${country.dialCode} ${localPart}` : `${country.dialCode} `,
+    };
+    setPhones(nextPhones);
+    setCountryPickerIdx(null);
+    setCountrySearch('');
+  };
+
   const handleSave = async () => {
-    const cleanPhones = phones.filter(p => p.value.trim().length > 0);
+    const cleanPhones = phones
+      .map((p, idx) => {
+        const raw = p.value.trim();
+        if (!raw) {
+          return {...p, value: ''};
+        }
+        if (raw.startsWith('+')) {
+          return {...p, value: raw};
+        }
+        const code = phoneCountries[idx]?.dialCode || '';
+        return {...p, value: code ? `${code} ${raw}` : raw};
+      })
+      .filter(p => p.value.trim().length > 0 && !/^\+\d+$/.test(p.value.trim()));
+
     const cleanEmails = emails.filter(e => e.value.trim().length > 0);
     const hasContent =
       givenName.trim() ||
@@ -117,6 +202,7 @@ export const EditScreen: React.FC<EditScreenProps> = ({
       company: company.trim(),
       jobTitle: jobTitle.trim(),
       notes: notes.trim(),
+      photoBase64,
       phones: cleanPhones,
       emails: cleanEmails,
       addresses: addresses.filter(a => a.value.trim().length > 0),
@@ -160,7 +246,12 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           style={styles.iconBtn}>
           <AppIcon name="close" size={24} color={colors.onSurface} />
         </Pressable>
-        <Text style={[Typography.titleLarge, styles.topTitle, {color: colors.onSurface}]}>
+        <Text
+          style={[
+            Typography.titleLarge,
+            styles.topTitle,
+            {color: colors.onSurface},
+          ]}>
           {contactId ? 'Edit contact' : 'Create contact'}
         </Text>
         <Pressable
@@ -192,13 +283,36 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           </View>
         ) : null}
 
-        <View style={styles.avatarWrap}>
-          <ContactAvatar
-            name={givenName || familyName}
-            photoUri={photoUri}
-            size={88}
-          />
-        </View>
+        <Pressable onPress={handlePickPhoto} style={styles.avatarWrap}>
+          <View>
+            <ContactAvatar
+              name={givenName || familyName}
+              photoUri={photoUri}
+              size={92}
+            />
+            <View
+              style={[
+                styles.cameraBadge,
+                {
+                  backgroundColor: colors.primaryContainer,
+                  borderColor: colors.surface,
+                },
+              ]}>
+              <AppIcon
+                name="edit"
+                size={15}
+                color={colors.onPrimaryContainer}
+              />
+            </View>
+          </View>
+          <Text
+            style={[
+              Typography.labelLarge,
+              {color: colors.primary, marginTop: 8},
+            ]}>
+            {photoUri ? 'Change picture' : 'Add picture'}
+          </Text>
+        </Pressable>
 
         <View style={styles.section}>
           <FieldInput
@@ -226,29 +340,92 @@ export const EditScreen: React.FC<EditScreenProps> = ({
         </View>
 
         <View style={styles.section}>
-          {phones.map((p, idx) => (
-            <FieldInput
-              key={`ph_${idx}`}
-              icon={idx === 0 ? 'call' : undefined}
-              placeholder="Phone"
-              value={p.value}
-              keyboardType="phone-pad"
-              onChangeText={val => {
-                const next = [...phones];
-                next[idx] = {...next[idx], value: val};
-                setPhones(next);
-              }}
-              onRemove={
-                phones.length > 1
-                  ? () => setPhones(phones.filter((_, i) => i !== idx))
-                  : undefined
-              }
-            />
-          ))}
+          {phones.map((p, idx) => {
+            const country = phoneCountries[idx] || COUNTRY_CODES[0];
+            return (
+              <View key={`ph_${idx}`} style={styles.fieldRow}>
+                <View style={styles.fieldIcon}>
+                  {idx === 0 ? (
+                    <AppIcon
+                      name="call"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                  ) : null}
+                </View>
+                <Pressable
+                  onPress={() => setCountryPickerIdx(idx)}
+                  style={[
+                    styles.countryBtn,
+                    {
+                      borderColor: colors.outline,
+                      backgroundColor: colors.surfaceContainerLowest,
+                    },
+                  ]}>
+                  <Text style={styles.flagText}>{country.flag}</Text>
+                  <Text
+                    style={[
+                      Typography.bodyMedium,
+                      {color: colors.onSurface, fontWeight: '600'},
+                    ]}>
+                    {country.dialCode}
+                  </Text>
+                  <AppIcon
+                    name="expand_more"
+                    size={16}
+                    color={colors.onSurfaceVariant}
+                  />
+                </Pressable>
+                <TextInput
+                  value={p.value}
+                  onChangeText={val => {
+                    const next = [...phones];
+                    next[idx] = {...next[idx], value: val};
+                    setPhones(next);
+                    if (val.startsWith('+')) {
+                      const detected = detectCountryFromNumber(val);
+                      const nextC = [...phoneCountries];
+                      nextC[idx] = detected;
+                      setPhoneCountries(nextC);
+                    }
+                  }}
+                  placeholder="Phone"
+                  placeholderTextColor={colors.onSurfaceVariant}
+                  keyboardType="phone-pad"
+                  style={[
+                    Typography.bodyLarge,
+                    styles.textInput,
+                    {
+                      color: colors.onSurface,
+                      borderColor: colors.outline,
+                      backgroundColor: colors.surfaceContainerLowest,
+                    },
+                  ]}
+                />
+                {phones.length > 1 ? (
+                  <Pressable
+                    onPress={() => {
+                      setPhones(phones.filter((_, i) => i !== idx));
+                      setPhoneCountries(
+                        phoneCountries.filter((_, i) => i !== idx),
+                      );
+                    }}
+                    style={styles.removeBtn}>
+                    <AppIcon
+                      name="close"
+                      size={20}
+                      color={colors.onSurfaceVariant}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
           <Pressable
-            onPress={() =>
-              setPhones([...phones, {value: '', type: 2, label: 'Mobile'}])
-            }
+            onPress={() => {
+              setPhones([...phones, {value: '', type: 2, label: 'Mobile'}]);
+              setPhoneCountries([...phoneCountries, COUNTRY_CODES[0]]);
+            }}
             style={styles.addMoreRow}>
             <AppIcon name="add" size={20} color={colors.primary} />
             <Text style={[Typography.labelLarge, {color: colors.primary}]}>
@@ -372,6 +549,79 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        visible={countryPickerIdx !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCountryPickerIdx(null)}>
+        <Pressable
+          style={styles.pickerBackdrop}
+          onPress={() => setCountryPickerIdx(null)}>
+          <Pressable
+            style={[
+              styles.pickerSheet,
+              {
+                backgroundColor: colors.surfaceContainerHigh,
+                paddingBottom: Math.max(insets.bottom, 16),
+              },
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Select country
+            </Text>
+            <TextInput
+              value={countrySearch}
+              onChangeText={setCountrySearch}
+              placeholder="Search country or code (+91)"
+              placeholderTextColor={colors.onSurfaceVariant}
+              style={[
+                Typography.bodyLarge,
+                styles.pickerSearch,
+                {
+                  color: colors.onSurface,
+                  borderColor: colors.outline,
+                  backgroundColor: colors.surface,
+                },
+              ]}
+            />
+            <FlatList
+              data={filteredCountries}
+              keyExtractor={item => item.iso}
+              keyboardShouldPersistTaps="handled"
+              renderItem={({item}) => (
+                <Pressable
+                  onPress={() =>
+                    countryPickerIdx !== null &&
+                    handleSelectCountry(countryPickerIdx, item)
+                  }
+                  android_ripple={{color: colors.outlineVariant}}
+                  style={styles.countryOption}>
+                  <Text style={styles.flagOption}>{item.flag}</Text>
+                  <Text
+                    style={[
+                      Typography.bodyLarge,
+                      {color: colors.onSurface, flex: 1},
+                    ]}>
+                    {item.name}
+                  </Text>
+                  <Text
+                    style={[
+                      Typography.bodyMedium,
+                      {color: colors.primary, fontWeight: '600'},
+                    ]}>
+                    {item.dialCode}
+                  </Text>
+                </Pressable>
+              )}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -476,6 +726,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: Spacing.lg,
   },
+  cameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   section: {
     gap: Spacing.md,
     marginBottom: Spacing.xl,
@@ -488,6 +749,18 @@ const styles = StyleSheet.create({
   fieldIcon: {
     width: 32,
     alignItems: 'center',
+  },
+  countryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+  },
+  flagText: {
+    fontSize: 18,
   },
   textInput: {
     flex: 1,
@@ -515,5 +788,33 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.xs,
     paddingVertical: Spacing.md,
+  },
+  pickerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  pickerSheet: {
+    height: '72%',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: Spacing.xl,
+  },
+  pickerSearch: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: Spacing.md,
+  },
+  countryOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingVertical: 12,
+    paddingHorizontal: Spacing.xs,
+  },
+  flagOption: {
+    fontSize: 22,
   },
 });

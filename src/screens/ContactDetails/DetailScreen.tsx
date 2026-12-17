@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import {
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   AppIcon,
+  BrandLogo,
   Dimensions,
   IconName,
   Spacing,
@@ -39,7 +41,7 @@ import {
   SegmentedGroup,
   SegmentedItem,
 } from '../../components/common/SegmentedGroup';
-import {ConfirmDialog} from '../../components/common/ConfirmDialog';
+import {ConfirmDialog, ChoiceDialog} from '../../components/common/ConfirmDialog';
 
 interface DetailScreenProps {
   contactId: string;
@@ -56,8 +58,10 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   const insets = useSafeAreaInsets();
   const {
     settings,
+    updateSettings,
     isDefaultDialer,
     blockedNumbers,
+    simAccounts,
     placeCall,
     refreshAll,
   } = useApp();
@@ -69,6 +73,9 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmBlock, setConfirmBlock] = useState(false);
+  const [photoZoomOpen, setPhotoZoomOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [simDialogOpen, setSimDialogOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,7 +142,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       icon: 'call',
       label: 'Call',
       disabled: !primaryPhone,
-      onPress: () => primaryPhone && placeCall(primaryPhone),
+      onPress: () => primaryPhone && placeCall(primaryPhone, undefined, detail.id),
     },
     {
       key: 'message',
@@ -143,6 +150,13 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       label: 'Message',
       disabled: !primaryPhone,
       onPress: () => primaryPhone && SystemBridge.openSms(primaryPhone),
+    },
+    {
+      key: 'video',
+      icon: 'videocam',
+      label: 'Video',
+      disabled: !primaryPhone,
+      onPress: () => primaryPhone && SystemBridge.startVideoCall(primaryPhone),
     },
     {
       key: 'email',
@@ -218,12 +232,18 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           {paddingBottom: Math.max(insets.bottom, 24)},
         ]}>
         <View style={styles.hero}>
-          <ContactAvatar
-            name={detail.name}
-            photoUri={detail.photoUri}
-            seed={detail.name}
-            size={Dimensions.avatarDetail}
-          />
+          <Pressable
+            onPress={() => {
+              setZoomScale(1);
+              setPhotoZoomOpen(true);
+            }}>
+            <ContactAvatar
+              name={detail.name}
+              photoUri={detail.photoUri}
+              seed={detail.name}
+              size={Dimensions.avatarDetail}
+            />
+          </Pressable>
           <Text
             style={[
               Typography.headlineMedium,
@@ -265,7 +285,9 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 icon="call"
                 value={p.value}
                 label={p.label || 'Phone'}
-                onPress={() => placeCall(p.value)}
+                onPress={() => placeCall(p.value, undefined, detail.id)}
+                secondaryTrailingIcon="videocam"
+                onSecondaryTrailingPress={() => SystemBridge.startVideoCall(p.value)}
                 trailingIcon="message"
                 onTrailingPress={() => SystemBridge.openSms(p.value)}
               />
@@ -347,7 +369,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     SystemBridge.openMessagingApp(app.packageName, primaryPhone)
                   }>
                   <View style={styles.settingRow}>
-                    <AppIcon name="message" size={22} color={colors.primary} />
+                    <BrandLogo id={app.id} size={26} />
                     <Text
                       style={[
                         Typography.bodyLarge,
@@ -369,127 +391,186 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
         <ListHeader title="Contact settings" />
         <SegmentedGroup>
-          <SegmentedItem
-            index={0}
-            count={isDefaultDialer && detail.phones.length > 0 ? 5 : 4}
-            onPress={async () => {
-              const nextUri = await ContactsBridge.pickRingtone(
-                detail.ringtoneUri,
-              );
-              setDetail({...detail, ringtoneUri: nextUri});
-            }}>
-            <View style={styles.settingRow}>
-              <AppIcon
-                name="music_note"
-                size={22}
-                color={colors.onSurfaceVariant}
-              />
-              <View style={styles.infoTextCol}>
-                <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
-                  Contact ringtone
-                </Text>
-                <Text
-                  style={[
-                    Typography.bodySmall,
-                    {color: colors.onSurfaceVariant},
-                  ]}>
-                  {detail.ringtoneUri ? 'Custom ringtone' : 'Default'}
-                </Text>
-              </View>
-            </View>
-          </SegmentedItem>
+          {(() => {
+            const hasSimRow = simAccounts.length > 0;
+            const hasBlockRow = isDefaultDialer && detail.phones.length > 0;
+            const totalCount =
+              4 + (hasSimRow ? 1 : 0) + (hasBlockRow ? 1 : 0);
+            let idx = 0;
+            const defaultSimId = settings.contactDefaultSim?.[detail.id] || '';
+            const defaultSim = simAccounts.find(s => s.id === defaultSimId);
 
-          <SegmentedItem
-            index={1}
-            count={isDefaultDialer && detail.phones.length > 0 ? 5 : 4}
-            onPress={async () => {
-              const next = !detail.sendToVoicemail;
-              await ContactsBridge.setSendToVoicemail(detail.id, next);
-              setDetail({...detail, sendToVoicemail: next});
-            }}>
-            <View style={styles.settingRow}>
-              <AppIcon
-                name="voicemail"
-                size={22}
-                color={colors.onSurfaceVariant}
-              />
-              <Text
-                style={[
-                  Typography.bodyLarge,
-                  {color: colors.onSurface, flex: 1},
-                ]}>
-                Send to voicemail
-              </Text>
-              <Switch
-                value={detail.sendToVoicemail}
-                onValueChange={async next => {
-                  await ContactsBridge.setSendToVoicemail(detail.id, next);
-                  setDetail({...detail, sendToVoicemail: next});
-                }}
-                trackColor={{
-                  false: colors.surfaceContainerHighest,
-                  true: colors.primary,
-                }}
-                thumbColor={
-                  detail.sendToVoicemail ? colors.onPrimary : colors.outline
-                }
-              />
-            </View>
-          </SegmentedItem>
+            return (
+              <>
+                {hasSimRow ? (
+                  <SegmentedItem
+                    index={idx++}
+                    count={totalCount}
+                    onPress={() => setSimDialogOpen(true)}>
+                    <View style={styles.settingRow}>
+                      <AppIcon
+                        name="sim_card"
+                        size={22}
+                        color={colors.onSurfaceVariant}
+                      />
+                      <View style={styles.infoTextCol}>
+                        <Text
+                          style={[
+                            Typography.bodyLarge,
+                            {color: colors.onSurface},
+                          ]}>
+                          Default SIM for calling
+                        </Text>
+                        <Text
+                          style={[
+                            Typography.bodySmall,
+                            {color: colors.onSurfaceVariant},
+                          ]}>
+                          {defaultSim
+                            ? `SIM ${defaultSim.slotIndex + 1} · ${defaultSim.label}`
+                            : 'Ask every time'}
+                        </Text>
+                      </View>
+                    </View>
+                  </SegmentedItem>
+                ) : null}
 
-          <SegmentedItem
-            index={2}
-            count={isDefaultDialer && detail.phones.length > 0 ? 5 : 4}
-            onPress={async () => {
-              await ContactsBridge.shareContactVcf(detail.id);
-            }}>
-            <View style={styles.settingRow}>
-              <AppIcon
-                name="share"
-                size={22}
-                color={colors.onSurfaceVariant}
-              />
-              <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
-                Share contact
-              </Text>
-            </View>
-          </SegmentedItem>
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={async () => {
+                    const nextUri = await ContactsBridge.pickRingtone(
+                      detail.ringtoneUri,
+                    );
+                    setDetail({...detail, ringtoneUri: nextUri});
+                  }}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="music_note"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <View style={styles.infoTextCol}>
+                      <Text
+                        style={[
+                          Typography.bodyLarge,
+                          {color: colors.onSurface},
+                        ]}>
+                        Contact ringtone
+                      </Text>
+                      <Text
+                        style={[
+                          Typography.bodySmall,
+                          {color: colors.onSurfaceVariant},
+                        ]}>
+                        {detail.ringtoneUri ? 'Custom ringtone' : 'Default'}
+                      </Text>
+                    </View>
+                  </View>
+                </SegmentedItem>
 
-          {isDefaultDialer && detail.phones.length > 0 ? (
-            <SegmentedItem
-              index={3}
-              count={5}
-              onPress={async () => {
-                if (isBlocked) {
-                  for (const p of detail.phones) {
-                    await BlockedBridge.unblockNumber(p.value);
-                  }
-                  ToastAndroid.show('Numbers unblocked', ToastAndroid.SHORT);
-                  await refreshAll();
-                } else {
-                  setConfirmBlock(true);
-                }
-              }}>
-              <View style={styles.settingRow}>
-                <AppIcon name="block" size={22} color={colors.error} />
-                <Text style={[Typography.bodyLarge, {color: colors.error}]}>
-                  {isBlocked ? 'Unblock numbers' : 'Block numbers'}
-                </Text>
-              </View>
-            </SegmentedItem>
-          ) : null}
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={async () => {
+                    const next = !detail.sendToVoicemail;
+                    await ContactsBridge.setSendToVoicemail(detail.id, next);
+                    setDetail({...detail, sendToVoicemail: next});
+                  }}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="voicemail"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[
+                        Typography.bodyLarge,
+                        {color: colors.onSurface, flex: 1},
+                      ]}>
+                      Send to voicemail
+                    </Text>
+                    <Switch
+                      value={detail.sendToVoicemail}
+                      onValueChange={async next => {
+                        await ContactsBridge.setSendToVoicemail(
+                          detail.id,
+                          next,
+                        );
+                        setDetail({...detail, sendToVoicemail: next});
+                      }}
+                      trackColor={{
+                        false: colors.surfaceContainerHighest,
+                        true: colors.primary,
+                      }}
+                      thumbColor={
+                        detail.sendToVoicemail ? colors.onPrimary : colors.outline
+                      }
+                    />
+                  </View>
+                </SegmentedItem>
 
-          <SegmentedItem
-            index={isDefaultDialer && detail.phones.length > 0 ? 4 : 3}
-            count={isDefaultDialer && detail.phones.length > 0 ? 5 : 4}
-            onPress={() => setConfirmDelete(true)}>
-            <View style={styles.settingRow}>
-              <AppIcon name="delete" size={22} color={colors.error} />
-              <Text style={[Typography.bodyLarge, {color: colors.error}]}>
-                Delete
-              </Text>
-            </View>
-          </SegmentedItem>
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={async () => {
+                    await ContactsBridge.shareContactVcf(detail.id);
+                  }}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="share"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                      Share contact
+                    </Text>
+                  </View>
+                </SegmentedItem>
+
+                {hasBlockRow ? (
+                  <SegmentedItem
+                    index={idx++}
+                    count={totalCount}
+                    onPress={async () => {
+                      if (isBlocked) {
+                        for (const p of detail.phones) {
+                          await BlockedBridge.unblockNumber(p.value);
+                        }
+                        ToastAndroid.show(
+                          'Numbers unblocked',
+                          ToastAndroid.SHORT,
+                        );
+                        await refreshAll();
+                      } else {
+                        setConfirmBlock(true);
+                      }
+                    }}>
+                    <View style={styles.settingRow}>
+                      <AppIcon name="block" size={22} color={colors.error} />
+                      <Text
+                        style={[Typography.bodyLarge, {color: colors.error}]}>
+                        {isBlocked ? 'Unblock numbers' : 'Block numbers'}
+                      </Text>
+                    </View>
+                  </SegmentedItem>
+                ) : null}
+
+                <SegmentedItem
+                  index={idx}
+                  count={totalCount}
+                  onPress={() => setConfirmDelete(true)}>
+                  <View style={styles.settingRow}>
+                    <AppIcon name="delete" size={22} color={colors.error} />
+                    <Text style={[Typography.bodyLarge, {color: colors.error}]}>
+                      Delete
+                    </Text>
+                  </View>
+                </SegmentedItem>
+              </>
+            );
+          })()}
         </SegmentedGroup>
       </ScrollView>
 
@@ -606,6 +687,78 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           await refreshAll();
         }}
       />
+
+      <ChoiceDialog
+        visible={simDialogOpen}
+        title="Default SIM for calling"
+        options={[
+          {value: '', label: 'Ask every time'},
+          ...simAccounts.map(s => ({
+            value: s.id,
+            label: `SIM ${s.slotIndex + 1} · ${s.label}`,
+          })),
+        ]}
+        selected={settings.contactDefaultSim?.[detail.id] || ''}
+        onSelect={simId => {
+          const next = {...(settings.contactDefaultSim || {})};
+          if (simId) {
+            next[detail.id] = simId;
+          } else {
+            delete next[detail.id];
+          }
+          updateSettings({contactDefaultSim: next});
+        }}
+        onDismiss={() => setSimDialogOpen(false)}
+      />
+
+      <Modal
+        visible={photoZoomOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPhotoZoomOpen(false)}>
+        <View style={styles.zoomBackdrop}>
+          <Pressable
+            onPress={() => setPhotoZoomOpen(false)}
+            style={[styles.zoomCloseBtn, {top: insets.top + 12}]}>
+            <AppIcon name="close" size={28} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            onPress={() => setZoomScale(s => (s >= 2.2 ? 1 : s + 0.6))}
+            style={styles.zoomContent}>
+            {detail.photoUri ? (
+              <Image
+                source={{uri: detail.photoUri}}
+                resizeMode="contain"
+                style={[
+                  styles.zoomImage,
+                  {transform: [{scale: zoomScale}]},
+                ]}
+              />
+            ) : (
+              <View style={{transform: [{scale: zoomScale}]}}>
+                <ContactAvatar
+                  name={detail.name}
+                  seed={detail.name}
+                  size={220}
+                />
+              </View>
+            )}
+          </Pressable>
+          <View style={[styles.zoomControls, {bottom: Math.max(insets.bottom, 24)}]}>
+            <Pressable
+              onPress={() => setZoomScale(s => Math.max(1, s - 0.5))}
+              style={styles.zoomPill}>
+              <Text style={styles.zoomPillText}>-</Text>
+            </Pressable>
+            <Text style={styles.zoomLabel}>{Math.round(zoomScale * 100)}%</Text>
+            <Pressable
+              onPress={() => setZoomScale(s => Math.min(3, s + 0.5))}
+              style={styles.zoomPill}>
+              <Text style={styles.zoomPillText}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -615,9 +768,20 @@ const InfoRow: React.FC<{
   value: string;
   label: string;
   onPress?: () => void;
+  secondaryTrailingIcon?: IconName;
+  onSecondaryTrailingPress?: () => void;
   trailingIcon?: IconName;
   onTrailingPress?: () => void;
-}> = ({icon, value, label, onPress, trailingIcon, onTrailingPress}) => {
+}> = ({
+  icon,
+  value,
+  label,
+  onPress,
+  secondaryTrailingIcon,
+  onSecondaryTrailingPress,
+  trailingIcon,
+  onTrailingPress,
+}) => {
   const {colors} = useTheme();
   return (
     <Pressable
@@ -636,6 +800,18 @@ const InfoRow: React.FC<{
           {label}
         </Text>
       </View>
+      {secondaryTrailingIcon && onSecondaryTrailingPress ? (
+        <Pressable
+          onPress={onSecondaryTrailingPress}
+          android_ripple={{color: colors.outlineVariant, borderless: true}}
+          style={styles.trailingBtn}>
+          <AppIcon
+            name={secondaryTrailingIcon}
+            size={22}
+            color={colors.onSurfaceVariant}
+          />
+        </Pressable>
+      ) : null}
       {trailingIcon && onTrailingPress ? (
         <Pressable
           onPress={onTrailingPress}
@@ -739,6 +915,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingVertical: 14,
     gap: Spacing.lg,
+  },
+  zoomBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  zoomCloseBtn: {
+    position: 'absolute',
+    right: 16,
+    zIndex: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomContent: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  zoomImage: {
+    width: '92%',
+    height: '70%',
+  },
+  zoomControls: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    backgroundColor: 'rgba(30,30,30,0.85)',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 24,
+  },
+  zoomPill: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPillText: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '600',
+  },
+  zoomLabel: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+    minWidth: 44,
+    textAlign: 'center',
   },
   menuBackdrop: {
     flex: 1,

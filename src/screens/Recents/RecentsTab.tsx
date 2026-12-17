@@ -73,6 +73,7 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
 
   const [filter, setFilter] = useState<RecentsFilter>('all');
   const [favsExpanded, setFavsExpanded] = useState(true);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [menuCall, setMenuCall] = useState<RecentCall | null>(null);
   const [blockTarget, setBlockTarget] = useState<RecentCall | null>(null);
 
@@ -321,27 +322,35 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
             : colors.onSurfaceVariant;
           const title = call.name || call.formattedNumber || call.number;
 
+          const isExpanded = expandedId === call.id;
+
           return (
             <View style={styles.entryPad}>
               <SegmentedItem
                 index={index}
                 count={count}
-                onPress={() => {
-                  if (call.contactId) {
-                    onOpenContact(call.contactId);
-                  } else {
-                    onOpenNumber(call.number);
-                  }
-                }}
+                onPress={() =>
+                  setExpandedId(prev => (prev === call.id ? null : call.id))
+                }
                 onLongPress={() => setMenuCall(call)}>
                 <View style={styles.rowInner}>
-                  <ContactAvatar
-                    name={call.name}
-                    photoUri={call.photoUri}
-                    seed={call.name || call.number}
-                    isUnknown={!call.name}
-                    size={42}
-                  />
+                  <Pressable
+                    onPress={() => {
+                      if (call.contactId) {
+                        onOpenContact(call.contactId);
+                      } else {
+                        onOpenNumber(call.number);
+                      }
+                    }}
+                    accessibilityLabel={`Open profile for ${title}`}>
+                    <ContactAvatar
+                      name={call.name}
+                      photoUri={call.photoUri}
+                      seed={call.name || call.number}
+                      isUnknown={!call.name}
+                      size={42}
+                    />
+                  </Pressable>
                   <View style={styles.rowCenter}>
                     <Text
                       numberOfLines={1}
@@ -366,14 +375,16 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                           Typography.bodySmall,
                           {color: colors.onSurfaceVariant},
                         ]}>
-                        {call.label ? `${call.label} · ` : ''}
+                        {call.label ? `${call.label} · ` : 'Mobile · '}
                         {formatRelativeTime(call.date)}
                         {call.isCommercial ? ' · Advertising' : ''}
                       </Text>
                     </View>
                   </View>
                   <Pressable
-                    onPress={() => placeCall(call.number)}
+                    onPress={() =>
+                      placeCall(call.number, undefined, call.contactId)
+                    }
                     android_ripple={{
                       color: colors.outlineVariant,
                       borderless: true,
@@ -383,6 +394,57 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                     <AppIcon name="call" size={22} color={colors.primary} />
                   </Pressable>
                 </View>
+
+                {isExpanded ? (
+                  <View style={styles.expandedDrawer}>
+                    <Pressable
+                      onPress={() => SystemBridge.openSms(call.number)}
+                      android_ripple={{color: colors.outlineVariant}}
+                      style={[
+                        styles.expandedAction,
+                        {backgroundColor: colors.surfaceContainerHigh},
+                      ]}>
+                      <AppIcon
+                        name="message"
+                        size={18}
+                        color={colors.onSurface}
+                      />
+                      <Text
+                        style={[
+                          Typography.bodyMedium,
+                          {color: colors.onSurface},
+                        ]}>
+                        Message
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        if (call.contactId) {
+                          onOpenContact(call.contactId);
+                        } else {
+                          onOpenNumber(call.number);
+                        }
+                      }}
+                      android_ripple={{color: colors.outlineVariant}}
+                      style={[
+                        styles.expandedAction,
+                        {backgroundColor: colors.surfaceContainerHigh},
+                      ]}>
+                      <AppIcon
+                        name="history"
+                        size={18}
+                        color={colors.onSurface}
+                      />
+                      <Text
+                        style={[
+                          Typography.bodyMedium,
+                          {color: colors.onSurface},
+                        ]}>
+                        History
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </SegmentedItem>
             </View>
           );
@@ -614,6 +676,21 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  expandedDrawer: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
+  expandedAction: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderRadius: 14,
   },
   menuBackdrop: {
     flex: 1,

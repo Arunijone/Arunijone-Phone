@@ -132,6 +132,12 @@ export const ContactsBridge = {
     }
     return Number(await ContactsModule.importContactsVcf());
   },
+  async pickContactPhoto(): Promise<{uri: string; base64: string} | null> {
+    if (!ContactsModule?.pickContactPhoto) {
+      return null;
+    }
+    return await ContactsModule.pickContactPhoto();
+  },
   async pickRingtone(currentUri: string | null): Promise<string | null> {
     if (!ContactsModule) {
       return currentUri;
@@ -346,5 +352,14 @@ export const SystemBridge = {
       return '';
     }
     return (await SystemUtilsModule.getClipboardText()) || '';
+  },
+  async startVoiceSearch(): Promise<string> {
+    if (!SystemUtilsModule?.startVoiceSearch) {
+      return '';
+    }
+    return (await SystemUtilsModule.startVoiceSearch()) || '';
+  },
+  startVideoCall(number: string): void {
+    SystemUtilsModule?.startVideoCall?.(number);
   },
 };

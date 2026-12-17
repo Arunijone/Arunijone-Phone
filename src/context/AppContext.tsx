@@ -48,7 +48,7 @@ interface AppContextValue {
   simAccounts: SimAccount[];
   simPickerNumber: string | null;
   dismissSimPicker: () => void;
-  placeCall: (number: string, accountId?: string | null) => Promise<void>;
+  placeCall: (number: string, accountId?: string | null, contactId?: string | null) => Promise<void>;
   refreshAll: () => Promise<void>;
   refreshPermissions: () => Promise<void>;
 }
@@ -169,7 +169,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({
   }, []);
 
   const placeCall = useCallback(
-    async (number: string, accountId?: string | null) => {
+    async (number: string, accountId?: string | null, contactId?: string | null) => {
       const trimmed = number.trim();
       if (!trimmed) {
         return;
@@ -179,16 +179,20 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({
         ToastAndroid.show('Phone permission is required to place calls', ToastAndroid.SHORT);
         return;
       }
-      if (!accountId && simAccounts.length > 1) {
+      const preferredSim =
+        accountId ??
+        (contactId ? settings.contactDefaultSim?.[contactId] : null) ??
+        null;
+      if (!preferredSim && simAccounts.length > 1) {
         setSimPickerNumber(trimmed);
         return;
       }
-      const ok = await CallBridge.placeCall(trimmed, accountId ?? null);
+      const ok = await CallBridge.placeCall(trimmed, preferredSim);
       if (!ok) {
         ToastAndroid.show('Unable to place call', ToastAndroid.SHORT);
       }
     },
-    [simAccounts],
+    [simAccounts, settings.contactDefaultSim],
   );
 
   return (

@@ -1,5 +1,6 @@
 package com.hostynphone.utils
 
+import android.app.Activity
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,19 +10,28 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
+import android.telecom.VideoProfile
 import android.telephony.TelephonyManager
 import android.view.textclassifier.TextClassifier
 import com.facebook.react.bridge.*
 
 class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+    ReactContextBaseJavaModule(reactContext), ActivityEventListener {
 
     private var toneGenerator: ToneGenerator? = null
+    private var voicePromise: Promise? = null
+
+    init {
+        reactContext.addActivityEventListener(this)
+    }
 
     override fun getName(): String = "SystemUtilsModule"
 
@@ -191,5 +201,93 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
         } catch (_: Exception) {
             promise.resolve("")
         }
+    }
+
+    @ReactMethod
+    fun startVoiceSearch(promise: Promise) {
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.resolve("")
+            return
+        }
+        voicePromise = promise
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a contact name")
+            }
+            activity.startActivityForResult(intent, REQ_VOICE)
+        } catch (_: Exception) {
+            voicePromise = null
+            promise.resolve("")
+        }
+    }
+
+    @ReactMethod
+    fun startVideoCall(number: String) {
+        val pm = reactContext.packageManager
+        val digitsOnly = number.filter { it.isDigit() }
+
+        // 1. Try Google Meet / Duo if installed
+        val meetPkgs = listOf("com.google.android.apps.tachyon", "com.google.android.apps.meetings")
+        for (pkg in meetPkgs) {
+            try {
+                pm.getPackageInfo(pkg, 0)
+                val dialIntent = Intent(Intent.ACTION_VIEW, Uri.parse("tel:${Uri.encode(number)}")).apply {
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    reactContext.startActivity(dialIntent)
+                    return
+                } catch (_: Exception) {
+                    val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (launch != null) {
+                        reactContext.startActivity(launch)
+                        return
+                    }
+                }
+            } catch (_: PackageManager.NameNotFoundException) {}
+        }
+
+        // 2. Fallback to WhatsApp chat for that number
+        val waPkgs = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in waPkgs) {
+            try {
+                pm.getPackageInfo(pkg, 0)
+                val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digitsOnly")).apply {
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactContext.startActivity(waIntent)
+                return
+            } catch (_: Exception) {}
+        }
+
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(
+                reactContext,
+                "Install Google Meet or WhatsApp for video calls",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_VOICE) {
+            val text = if (resultCode == Activity.RESULT_OK) {
+                data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            } else ""
+            voicePromise?.resolve(text)
+            voicePromise = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {}
+
+    companion object {
+        private const val REQ_VOICE = 4201
     }
 }

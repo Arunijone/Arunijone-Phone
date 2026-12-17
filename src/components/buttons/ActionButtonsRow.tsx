@@ -1,6 +1,6 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
-import {AppIcon, Dimensions, IconName, Spacing, Typography, useTheme} from '../../theme';
+import {AppIcon, IconName, Spacing, Typography, useTheme} from '../../theme';
 
 export interface QuickAction {
   key: string;
@@ -23,8 +23,10 @@ export const ActionButtonsRow: React.FC<{actions: QuickAction[]}> = ({
             style={[
               styles.tileWrapper,
               {
-                backgroundColor: colors.secondaryContainer,
-                opacity: act.disabled ? 0.45 : 1,
+                backgroundColor: act.disabled
+                  ? colors.surfaceContainerHigh
+                  : colors.secondaryContainer,
+                opacity: act.disabled ? 0.55 : 1,
               },
             ]}>
             <Pressable
@@ -34,8 +36,12 @@ export const ActionButtonsRow: React.FC<{actions: QuickAction[]}> = ({
               style={styles.tilePressable}>
               <AppIcon
                 name={act.icon}
-                size={24}
-                color={colors.onSecondaryContainer}
+                size={22}
+                color={
+                  act.disabled
+                    ? colors.onSurfaceVariant
+                    : colors.onSecondaryContainer
+                }
               />
             </Pressable>
           </View>
@@ -44,7 +50,11 @@ export const ActionButtonsRow: React.FC<{actions: QuickAction[]}> = ({
             style={[
               Typography.labelMedium,
               styles.label,
-              {color: colors.onSurface},
+              {
+                color: act.disabled
+                  ? colors.onSurfaceVariant
+                  : colors.onSurface,
+              },
             ]}>
             {act.label}
           </Text>
@@ -58,19 +68,19 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: Spacing.xl,
+    gap: Spacing.md,
     paddingHorizontal: Spacing.lg,
     marginVertical: Spacing.lg,
   },
   item: {
     alignItems: 'center',
-    width: 68,
+    flex: 1,
+    maxWidth: 82,
   },
   tileWrapper: {
-    width: Dimensions.actionButtonSize,
-    height: Dimensions.actionButtonSize,
-    borderRadius: Dimensions.actionButtonRadius,
+    width: '100%',
+    height: 48,
+    borderRadius: 24,
     overflow: 'hidden',
   },
   tilePressable: {

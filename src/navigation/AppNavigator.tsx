@@ -17,7 +17,7 @@ import {BlockedNumbersScreen} from '../screens/BlockedNumbers/BlockedNumbersScre
 import {InCallScreen} from '../screens/InCall/InCallScreen';
 
 export type RootStackParamList = {
-  Home: undefined;
+  Home: {initialTab?: 'recents' | 'contacts'} | undefined;
   Dialpad: {initialNumber?: string} | undefined;
   Detail: {contactId: string};
   Number: {number: string};
@@ -82,8 +82,9 @@ export const AppNavigator: React.FC = () => {
             contentStyle: {backgroundColor: colors.surface},
           }}>
           <Stack.Screen name="Home">
-            {({navigation}) => (
+            {({navigation, route}) => (
               <HomeScreen
+                initialTab={route.params?.initialTab}
                 onOpenContact={id =>
                   navigation.navigate('Detail', {contactId: id})
                 }
@@ -106,6 +107,9 @@ export const AppNavigator: React.FC = () => {
               <DialerScreen
                 initialNumber={route.params?.initialNumber}
                 onBack={() => navigation.goBack()}
+                onGoContacts={() =>
+                  navigation.navigate('Home', {initialTab: 'contacts'})
+                }
                 onAddContact={phone =>
                   navigation.navigate('Edit', {initialPhone: phone})
                 }

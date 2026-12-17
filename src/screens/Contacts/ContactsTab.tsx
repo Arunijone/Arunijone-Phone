@@ -145,16 +145,21 @@ export const ContactsTab: React.FC<ContactsTabProps> = ({
         <Pressable
           onPress={onCreateContact}
           android_ripple={{color: colors.outlineVariant}}
-          style={styles.createRow}>
-          <View
+          style={[
+            styles.createPillBtn,
+            {backgroundColor: colors.secondaryContainer},
+          ]}>
+          <AppIcon
+            name="person_add"
+            size={20}
+            color={colors.onSecondaryContainer}
+          />
+          <Text
             style={[
-              styles.createIconCircle,
-              {backgroundColor: colors.primary},
+              Typography.labelLarge,
+              {color: colors.onSecondaryContainer},
             ]}>
-            <AppIcon name="person_add" size={20} color={colors.onPrimary} />
-          </View>
-          <Text style={[Typography.titleMedium, {color: colors.primary}]}>
-            Create contact
+            Create new contact
           </Text>
         </Pressable>
 
@@ -285,7 +290,7 @@ export const ContactsTab: React.FC<ContactsTabProps> = ({
                   </View>
                   {contact.numbers[0] ? (
                     <Pressable
-                      onPress={() => placeCall(contact.numbers[0])}
+                      onPress={() => placeCall(contact.numbers[0], undefined, contact.id)}
                       android_ripple={{
                         color: colors.outlineVariant,
                         borderless: true,
@@ -331,19 +336,15 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 18,
   },
-  createRow: {
+  createPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.md,
-    gap: Spacing.lg,
-  },
-  createIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
     justifyContent: 'center',
+    marginHorizontal: Spacing.lg,
+    marginVertical: Spacing.sm,
+    paddingVertical: 13,
+    borderRadius: 24,
+    gap: Spacing.sm,
   },
   favSection: {
     marginTop: Spacing.xs,

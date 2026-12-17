@@ -6,6 +6,7 @@ interface SearchPillProps {
   query: string;
   onChangeQuery: (q: string) => void;
   onMenuPress: () => void;
+  onVoicePress?: () => void;
   placeholder?: string;
 }
 
@@ -13,6 +14,7 @@ export const SearchPill: React.FC<SearchPillProps> = ({
   query,
   onChangeQuery,
   onMenuPress,
+  onVoicePress,
   placeholder = 'Search contacts',
 }) => {
   const {colors} = useTheme();
@@ -25,9 +27,13 @@ export const SearchPill: React.FC<SearchPillProps> = ({
           backgroundColor: colors.surfaceContainerHigh,
         },
       ]}>
-      <View style={styles.leftIcon}>
-        <AppIcon name="search" size={22} color={colors.onSurfaceVariant} />
-      </View>
+      <Pressable
+        onPress={onMenuPress}
+        android_ripple={{color: colors.outlineVariant, borderless: true}}
+        style={styles.iconBtn}
+        accessibilityLabel="Open menu">
+        <AppIcon name="menu" size={22} color={colors.onSurfaceVariant} />
+      </Pressable>
       <TextInput
         value={query}
         onChangeText={onChangeQuery}
@@ -50,15 +56,15 @@ export const SearchPill: React.FC<SearchPillProps> = ({
           accessibilityLabel="Clear search">
           <AppIcon name="close" size={22} color={colors.onSurfaceVariant} />
         </Pressable>
-      ) : (
+      ) : onVoicePress ? (
         <Pressable
-          onPress={onMenuPress}
+          onPress={onVoicePress}
           android_ripple={{color: colors.outlineVariant, borderless: true}}
           style={styles.iconBtn}
-          accessibilityLabel="More options">
-          <AppIcon name="more_vert" size={22} color={colors.onSurfaceVariant} />
+          accessibilityLabel="Voice search">
+          <AppIcon name="mic" size={22} color={colors.onSurfaceVariant} />
         </Pressable>
-      )}
+      ) : null}
     </View>
   );
 };
@@ -71,13 +77,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginHorizontal: Spacing.lg,
     marginVertical: Spacing.sm,
-    paddingHorizontal: Spacing.sm,
-  },
-  leftIcon: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: Spacing.xs,
   },
   input: {
     flex: 1,
@@ -85,9 +85,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xs,
   },
   iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
   },

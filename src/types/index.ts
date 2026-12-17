@@ -60,6 +60,7 @@ export interface ContactDetail {
   department: string;
   notes: string;
   photoUri: string | null;
+  photoBase64?: string | null;
   starred: boolean;
   ringtoneUri: string | null;
   sendToVoicemail: boolean;
@@ -156,4 +157,6 @@ export interface AppSettingsState {
   lastBackupCount: number;
   lastBackupFile: string | null;
   lastBackupError: string | null;
+  contactDefaultSim: Record<string, string>;
+  quickResponses: string[];
 }

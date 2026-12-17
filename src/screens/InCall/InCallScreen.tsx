@@ -1,6 +1,9 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
+  Animated as RNAnimated,
+  Image,
   Modal,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
@@ -17,7 +20,6 @@ import Animated, {
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   AppIcon,
-  Dimensions,
   IconName,
   Spacing,
   Typography,
@@ -41,9 +43,13 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
 }) => {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
-  const {activeCalls, audioState} = useApp();
+  const {activeCalls, audioState, settings} = useApp();
+  const quickReplies = settings.quickResponses?.length
+    ? settings.quickResponses
+    : QUICK_REPLIES;
 
   const [keypadOpen, setKeypadOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [dtmfText, setDtmfText] = useState('');
   const [replyOpen, setReplyOpen] = useState(false);
   const [customReply, setCustomReply] = useState('');
@@ -51,6 +57,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
   const [now, setNow] = useState(Date.now());
 
   const pulse = useSharedValue(1);
+  const swipeX = useRef(new RNAnimated.Value(0)).current;
 
   const primary: CallUi | undefined =
     activeCalls.find(c => c.phase === 'ringing') ||
@@ -65,6 +72,47 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
 
   const isRinging = primary?.phase === 'ringing';
   const isActive = primary?.phase === 'active';
+  const canUseKeypad =
+    primary?.phase === 'active' ||
+    primary?.phase === 'dialing' ||
+    primary?.phase === 'connecting';
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 4,
+      onPanResponderMove: (_, g) => {
+        const clamped = Math.max(-110, Math.min(110, g.dx));
+        swipeX.setValue(clamped);
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dx > 70 && primary) {
+          RNAnimated.timing(swipeX, {
+            toValue: 110,
+            duration: 120,
+            useNativeDriver: true,
+          }).start(() => {
+            swipeX.setValue(0);
+            CallBridge.answerCall(primary.id);
+          });
+        } else if (g.dx < -70 && primary) {
+          RNAnimated.timing(swipeX, {
+            toValue: -110,
+            duration: 120,
+            useNativeDriver: true,
+          }).start(() => {
+            swipeX.setValue(0);
+            CallBridge.rejectCall(primary.id);
+          });
+        } else {
+          RNAnimated.spring(swipeX, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+    }),
+  ).current;
 
   useEffect(() => {
     if (!isRinging) {
@@ -73,7 +121,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
     }
     pulse.value = withRepeat(
       withSequence(
-        withTiming(1.14, {duration: 900}),
+        withTiming(1.12, {duration: 900}),
         withTiming(1.0, {duration: 900}),
       ),
       -1,
@@ -97,7 +145,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
     return null;
   }
 
-  const showKeypad = keypadOpen && isActive;
+  const showKeypad = keypadOpen && canUseKeypad;
   const elapsedSec =
     primary.startedAt && primary.startedAt > 0
       ? Math.max(0, Math.floor((now - primary.startedAt) / 1000))
@@ -144,6 +192,217 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
     }
   };
 
+  // --- Full-bleed Google Phone M3 Expressive Incoming Call UI ---
+  if (isRinging) {
+    const hasPhoto = Boolean(primary.photoUri);
+    const fgColor = hasPhoto ? '#FFFFFF' : colors.onSurface;
+    const subColor = hasPhoto ? 'rgba(255,255,255,0.88)' : colors.onSurfaceVariant;
+
+    return (
+      <View
+        style={[
+          styles.incomingRoot,
+          {backgroundColor: hasPhoto ? '#142038' : colors.surface},
+        ]}>
+        {hasPhoto ? (
+          <>
+            <Image
+              source={{uri: primary.photoUri!}}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+            />
+            <View style={styles.photoScrim} />
+          </>
+        ) : null}
+
+        <View
+          style={[
+            styles.incomingContent,
+            {
+              paddingTop: insets.top + 36,
+              paddingBottom: Math.max(insets.bottom, 28),
+            },
+          ]}>
+          <View style={styles.incomingHeader}>
+            <View style={styles.hdRow}>
+              <AppIcon name="call" size={16} color={fgColor} />
+              <Text style={[Typography.labelLarge, {color: fgColor}]}>
+                Incoming call
+              </Text>
+            </View>
+            <Text
+              numberOfLines={2}
+              style={[
+                Typography.displaySmall,
+                styles.incomingName,
+                {color: fgColor},
+              ]}>
+              {primary.name}
+            </Text>
+            {primary.label ? (
+              <Text style={[Typography.bodyLarge, {color: subColor}]}>
+                Mobile · {primary.label}
+              </Text>
+            ) : null}
+          </View>
+
+          {!hasPhoto ? (
+            <>
+              <View style={styles.avatarArea}>
+                <Animated.View
+                  style={[
+                    styles.pulseRing,
+                    {backgroundColor: colors.surfaceContainerHighest},
+                    ringAnimStyle,
+                  ]}>
+                  <ContactAvatar
+                    name={primary.name}
+                    seed={primary.name || primary.number}
+                    size={124}
+                  />
+                </Animated.View>
+              </View>
+              <View style={styles.spacer} />
+            </>
+          ) : (
+            <View style={styles.spacer} />
+          )}
+
+          <View style={styles.incomingBottom}>
+            <Pressable
+              onPress={() => setReplyOpen(true)}
+              style={[
+                styles.messageChip,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}>
+              <AppIcon
+                name="message"
+                size={18}
+                color={colors.onSurface}
+              />
+              <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
+                Message
+              </Text>
+            </Pressable>
+
+            <View
+              style={[
+                styles.answerPillBar,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}>
+              <Pressable
+                onPress={() => CallBridge.rejectCall(primary.id)}
+                android_ripple={{color: colors.errorContainer}}
+                style={styles.pillHalf}>
+                <Text
+                  style={[
+                    Typography.titleMedium,
+                    {color: colors.onSurface, fontWeight: '600'},
+                  ]}>
+                  Decline
+                </Text>
+              </Pressable>
+
+              <RNAnimated.View
+                {...panResponder.panHandlers}
+                style={[
+                  styles.centerCallCircle,
+                  {
+                    backgroundColor: colors.surfaceContainerLowest,
+                    transform: [{translateX: swipeX}],
+                  },
+                ]}>
+                <AppIcon name="call" size={26} color={colors.callGreen} />
+              </RNAnimated.View>
+
+              <Pressable
+                onPress={() => CallBridge.answerCall(primary.id)}
+                android_ripple={{color: colors.callGreenContainer}}
+                style={styles.pillHalf}>
+                <Text
+                  style={[
+                    Typography.titleMedium,
+                    {color: colors.onSurface, fontWeight: '600'},
+                  ]}>
+                  Answer
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+
+        <Modal
+          visible={replyOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setReplyOpen(false)}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => setReplyOpen(false)}>
+            <Pressable
+              style={[
+                styles.sheet,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}
+              onPress={e => e.stopPropagation()}>
+              <Text
+                style={[
+                  Typography.titleMedium,
+                  {color: colors.onSurface, marginBottom: Spacing.md},
+                ]}>
+                Decline with message
+              </Text>
+              {quickReplies.map(msg => (
+                <Pressable
+                  key={msg}
+                  onPress={() => {
+                    setReplyOpen(false);
+                    CallBridge.rejectCall(primary.id, msg);
+                  }}
+                  android_ripple={{color: colors.outlineVariant}}
+                  style={[
+                    styles.replyOption,
+                    {backgroundColor: colors.surfaceContainer},
+                  ]}>
+                  <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                    {msg}
+                  </Text>
+                </Pressable>
+              ))}
+              <View style={styles.customReplyRow}>
+                <TextInput
+                  value={customReply}
+                  onChangeText={setCustomReply}
+                  placeholder="Write a message…"
+                  placeholderTextColor={colors.onSurfaceVariant}
+                  style={[
+                    Typography.bodyLarge,
+                    styles.replyInput,
+                    {color: colors.onSurface, borderColor: colors.outline},
+                  ]}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (customReply.trim()) {
+                      setReplyOpen(false);
+                      CallBridge.rejectCall(primary.id, customReply.trim());
+                    }
+                  }}
+                  style={[styles.sendBtn, {backgroundColor: colors.primary}]}>
+                  <Text
+                    style={[Typography.labelLarge, {color: colors.onPrimary}]}>
+                    Send
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      </View>
+    );
+  }
+
+  // --- Google Phone M3 Expressive Ongoing / Outgoing Call UI ---
   return (
     <View
       style={[
@@ -151,7 +410,6 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
         {
           backgroundColor: colors.surface,
           paddingTop: insets.top + 16,
-          paddingBottom: Math.max(insets.bottom, 20),
         },
       ]}>
       {held ? (
@@ -167,10 +425,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
           />
           <Text
             numberOfLines={1}
-            style={[
-              Typography.bodyMedium,
-              {color: colors.onSurface, flex: 1},
-            ]}>
+            style={[Typography.bodyMedium, {color: colors.onSurface, flex: 1}]}>
             On hold: {held.name}
           </Text>
           {primary.canSwap ? (
@@ -187,32 +442,10 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
         style={[
           Typography.titleMedium,
           styles.statusText,
-          {color: colors.primary},
+          {color: colors.onSurfaceVariant},
         ]}>
         {statusText}
       </Text>
-
-      {!showKeypad ? (
-        <View style={styles.avatarArea}>
-          <Animated.View
-            style={[
-              styles.pulseRing,
-              {
-                backgroundColor: isRinging
-                  ? colors.surfaceContainerHighest
-                  : 'transparent',
-              },
-              ringAnimStyle,
-            ]}>
-            <ContactAvatar
-              name={primary.name}
-              photoUri={primary.photoUri}
-              seed={primary.name || primary.number}
-              size={Dimensions.avatarInCall}
-            />
-          </Animated.View>
-        </View>
-      ) : null}
 
       <Text
         numberOfLines={2}
@@ -235,89 +468,42 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
           {dtmfText || ' '}
         </Text>
       ) : primary.label ? (
-        <View style={styles.labelRow}>
-          {primary.isCommercial ? (
-            <AppIcon name="campaign" size={18} color={colors.tertiary} />
-          ) : null}
-          <Text
-            style={[Typography.bodyLarge, {color: colors.onSurfaceVariant}]}>
-            {primary.label}
-          </Text>
+        <Text
+          style={[
+            Typography.bodyLarge,
+            {color: colors.onSurfaceVariant, marginTop: 6},
+          ]}>
+          Phone {primary.label}
+        </Text>
+      ) : null}
+
+      {!showKeypad ? (
+        <View style={styles.avatarArea}>
+          <ContactAvatar
+            name={primary.name}
+            photoUri={primary.photoUri}
+            seed={primary.name || primary.number}
+            size={136}
+          />
         </View>
       ) : null}
 
       <View style={styles.spacer} />
 
-      {isRinging ? (
-        <View style={styles.incomingBottom}>
+      {showKeypad ? (
+        <View
+          style={[
+            styles.dockContainer,
+            {
+              backgroundColor: colors.surfaceContainerHigh,
+              paddingBottom: Math.max(insets.bottom, 20),
+            },
+          ]}>
           <Pressable
-            onPress={() => setReplyOpen(true)}
-            style={[
-              styles.messagePill,
-              {backgroundColor: colors.secondaryContainer},
-            ]}>
-            <AppIcon
-              name="message"
-              size={18}
-              color={colors.onSecondaryContainer}
-            />
-            <Text
-              style={[
-                Typography.labelLarge,
-                {color: colors.onSecondaryContainer},
-              ]}>
-              Message
-            </Text>
+            onPress={() => setKeypadOpen(false)}
+            style={styles.keypadCloseBtn}>
+            <AppIcon name="close" size={24} color={colors.onSurface} />
           </Pressable>
-
-          <View style={styles.answerRow}>
-            <View style={styles.answerCol}>
-              <View
-                style={[
-                  styles.roundBtnWrap,
-                  {backgroundColor: colors.callRed},
-                ]}>
-                <Pressable
-                  onPress={() => CallBridge.rejectCall(primary.id)}
-                  android_ripple={{color: colors.errorContainer}}
-                  style={styles.roundBtnPress}>
-                  <AppIcon
-                    name="call_end"
-                    size={28}
-                    color={colors.onCallRed}
-                  />
-                </Pressable>
-              </View>
-              <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
-                Decline
-              </Text>
-            </View>
-
-            <View style={styles.answerCol}>
-              <View
-                style={[
-                  styles.roundBtnWrap,
-                  {backgroundColor: colors.callGreen},
-                ]}>
-                <Pressable
-                  onPress={() => CallBridge.answerCall(primary.id)}
-                  android_ripple={{color: colors.callGreenContainer}}
-                  style={styles.roundBtnPress}>
-                  <AppIcon
-                    name="call"
-                    size={28}
-                    color={colors.onCallGreen}
-                  />
-                </Pressable>
-              </View>
-              <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
-                Answer
-              </Text>
-            </View>
-          </View>
-        </View>
-      ) : showKeypad ? (
-        <View style={styles.keypadBottom}>
           <Dialpad
             onKeyPress={d => {
               setDtmfText(prev => prev + d);
@@ -326,7 +512,33 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
             }}
             keyHeight={56}
           />
-          <View style={styles.keypadFooter}>
+          <View style={styles.dockRow}>
+            <DockButton
+              icon="dialpad"
+              label="Keypad"
+              active
+              onPress={() => setKeypadOpen(false)}
+            />
+            <DockButton
+              icon="mic_off"
+              label="Mute"
+              active={audioState.isMuted}
+              onPress={() => CallBridge.setMuted(!audioState.isMuted)}
+            />
+            <DockButton
+              icon={routeIcon}
+              label={routeLabel}
+              active={audioState.route !== 'earpiece'}
+              onPress={handleAudioPress}
+            />
+            <DockButton
+              icon="more_vert"
+              label="More"
+              active={moreOpen}
+              onPress={() => setMoreOpen(v => !v)}
+            />
+          </View>
+          <View style={styles.endCallWrap}>
             <View
               style={[styles.endCallPill, {backgroundColor: colors.callRed}]}>
               <Pressable
@@ -339,60 +551,119 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
                 />
               </Pressable>
             </View>
-            <Pressable
-              onPress={() => setKeypadOpen(false)}
-              style={styles.hideBtn}>
-              <Text style={[Typography.labelLarge, {color: colors.primary}]}>
-                Hide
-              </Text>
-            </Pressable>
           </View>
         </View>
       ) : (
-        <View style={styles.inCallBottom}>
-          <View style={styles.controlsGrid}>
-            <ControlButton
+        <View
+          style={[
+            styles.dockContainer,
+            {
+              backgroundColor: colors.surfaceContainerHigh,
+              paddingBottom: Math.max(insets.bottom, 24),
+            },
+          ]}>
+          {moreOpen ? (
+            <View style={styles.moreSheetInner}>
+              <View style={styles.moreHeader}>
+                <Text
+                  style={[Typography.titleMedium, {color: colors.onSurface}]}>
+                  More
+                </Text>
+                <Pressable onPress={() => setMoreOpen(false)}>
+                  <AppIcon name="close" size={22} color={colors.onSurface} />
+                </Pressable>
+              </View>
+              <View
+                style={[
+                  styles.moreCard,
+                  {backgroundColor: colors.surfaceContainer},
+                ]}>
+                <Pressable
+                  onPress={() => {
+                    setMoreOpen(false);
+                    onAddCallPress?.();
+                  }}
+                  style={styles.moreRow}>
+                  <AppIcon
+                    name="add_ic_call"
+                    size={22}
+                    color={colors.onSurface}
+                  />
+                  <Text
+                    style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                    Add call
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={!primary.canHold}
+                  onPress={() => {
+                    setMoreOpen(false);
+                    CallBridge.holdCall(
+                      primary.id,
+                      primary.phase !== 'holding',
+                    );
+                  }}
+                  style={[
+                    styles.moreRow,
+                    {opacity: primary.canHold ? 1 : 0.45},
+                  ]}>
+                  <AppIcon name="pause" size={22} color={colors.onSurface} />
+                  <Text
+                    style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                    {primary.phase === 'holding' ? 'Resume call' : 'Hold call'}
+                  </Text>
+                </Pressable>
+                {primary.canMerge ? (
+                  <Pressable
+                    onPress={() => {
+                      setMoreOpen(false);
+                      CallBridge.mergeCalls();
+                    }}
+                    style={styles.moreRow}>
+                    <AppIcon
+                      name="call_merge"
+                      size={22}
+                      color={colors.onSurface}
+                    />
+                    <Text
+                      style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                      Merge calls
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={styles.dockRow}>
+            <DockButton
+              icon="dialpad"
+              label="Keypad"
+              active={keypadOpen}
+              disabled={!canUseKeypad}
+              onPress={() => {
+                setMoreOpen(false);
+                setKeypadOpen(true);
+              }}
+            />
+            <DockButton
               icon="mic_off"
               label="Mute"
               active={audioState.isMuted}
               onPress={() => CallBridge.setMuted(!audioState.isMuted)}
             />
-            <ControlButton
-              icon="dialpad"
-              label="Keypad"
-              active={keypadOpen}
-              disabled={!isActive}
-              onPress={() => setKeypadOpen(true)}
-            />
-            <ControlButton
+            <DockButton
               icon={routeIcon}
               label={routeLabel}
               active={audioState.route !== 'earpiece'}
               onPress={handleAudioPress}
             />
-            <ControlButton
-              icon="pause"
-              label={primary.phase === 'holding' ? 'Resume' : 'Hold'}
-              active={primary.phase === 'holding'}
-              disabled={!primary.canHold}
-              onPress={() =>
-                CallBridge.holdCall(primary.id, primary.phase !== 'holding')
-              }
+            <DockButton
+              icon="more_vert"
+              label="More"
+              active={moreOpen}
+              onPress={() => setMoreOpen(v => !v)}
             />
-            {primary.canMerge ? (
-              <ControlButton
-                icon="call_merge"
-                label="Merge"
-                onPress={() => CallBridge.mergeCalls()}
-              />
-            ) : (
-              <ControlButton
-                icon="add_ic_call"
-                label="Add call"
-                disabled={!onAddCallPress}
-                onPress={() => onAddCallPress?.()}
-              />
-            )}
           </View>
 
           <View style={styles.endCallWrap}>
@@ -412,73 +683,6 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
           </View>
         </View>
       )}
-
-      <Modal
-        visible={replyOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setReplyOpen(false)}>
-        <Pressable
-          style={styles.sheetBackdrop}
-          onPress={() => setReplyOpen(false)}>
-          <Pressable
-            style={[
-              styles.sheet,
-              {backgroundColor: colors.surfaceContainerHigh},
-            ]}
-            onPress={e => e.stopPropagation()}>
-            <Text
-              style={[
-                Typography.titleMedium,
-                {color: colors.onSurface, marginBottom: Spacing.md},
-              ]}>
-              Decline with message
-            </Text>
-            {QUICK_REPLIES.map(msg => (
-              <Pressable
-                key={msg}
-                onPress={() => {
-                  setReplyOpen(false);
-                  CallBridge.rejectCall(primary.id, msg);
-                }}
-                android_ripple={{color: colors.outlineVariant}}
-                style={[
-                  styles.replyOption,
-                  {backgroundColor: colors.surfaceContainer},
-                ]}>
-                <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
-                  {msg}
-                </Text>
-              </Pressable>
-            ))}
-            <View style={styles.customReplyRow}>
-              <TextInput
-                value={customReply}
-                onChangeText={setCustomReply}
-                placeholder="Write a message…"
-                placeholderTextColor={colors.onSurfaceVariant}
-                style={[
-                  Typography.bodyLarge,
-                  styles.replyInput,
-                  {color: colors.onSurface, borderColor: colors.outline},
-                ]}
-              />
-              <Pressable
-                onPress={() => {
-                  if (customReply.trim()) {
-                    setReplyOpen(false);
-                    CallBridge.rejectCall(primary.id, customReply.trim());
-                  }
-                }}
-                style={[styles.sendBtn, {backgroundColor: colors.primary}]}>
-                <Text style={[Typography.labelLarge, {color: colors.onPrimary}]}>
-                  Send
-                </Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
 
       <Modal
         visible={routeMenuOpen}
@@ -533,7 +737,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
   );
 };
 
-const ControlButton: React.FC<{
+const DockButton: React.FC<{
   icon: IconName;
   label: string;
   active?: boolean;
@@ -542,21 +746,21 @@ const ControlButton: React.FC<{
 }> = ({icon, label, active = false, disabled = false, onPress}) => {
   const {colors} = useTheme();
   return (
-    <View style={[styles.ctrlCol, {opacity: disabled ? 0.4 : 1}]}>
+    <View style={[styles.dockCol, {opacity: disabled ? 0.4 : 1}]}>
       <View
         style={[
-          styles.ctrlWrap,
+          styles.dockCircleWrap,
           {
             backgroundColor: active
               ? colors.onSurface
-              : colors.surfaceContainerHigh,
+              : colors.surfaceContainerLowest,
           },
         ]}>
         <Pressable
           onPress={onPress}
           disabled={disabled}
           android_ripple={{color: colors.outlineVariant}}
-          style={styles.ctrlPress}>
+          style={styles.dockCirclePress}>
           <AppIcon
             name={icon}
             size={24}
@@ -574,16 +778,79 @@ const ControlButton: React.FC<{
 };
 
 const styles = StyleSheet.create({
+  incomingRoot: {
+    flex: 1,
+  },
+  photoScrim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(14, 20, 34, 0.42)',
+  },
+  incomingContent: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: Spacing.xl,
+  },
+  incomingHeader: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  hdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  incomingName: {
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+  incomingBottom: {
+    width: '100%',
+    alignItems: 'center',
+    gap: Spacing.xl,
+  },
+  messageChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 22,
+    elevation: 2,
+  },
+  answerPillBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    height: 76,
+    borderRadius: 38,
+    paddingHorizontal: 10,
+    elevation: 4,
+  },
+  pillHalf: {
+    flex: 1,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 32,
+  },
+  centerCallCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
   root: {
     flex: 1,
     alignItems: 'center',
-    paddingHorizontal: Spacing.lg,
   },
   heldBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    width: '100%',
+    width: '92%',
     paddingHorizontal: Spacing.lg,
     paddingVertical: 10,
     borderRadius: 18,
@@ -592,92 +859,54 @@ const styles = StyleSheet.create({
   statusText: {
     marginTop: Spacing.lg,
   },
-  avatarArea: {
-    marginTop: Spacing.xl,
-    marginBottom: Spacing.lg,
-  },
-  pulseRing: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   callerName: {
     textAlign: 'center',
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: Spacing.xl,
+    marginTop: 6,
   },
   dtmfDisplay: {
     marginTop: Spacing.sm,
   },
-  labelRow: {
-    flexDirection: 'row',
+  avatarArea: {
+    marginTop: 40,
     alignItems: 'center',
-    gap: 6,
-    marginTop: Spacing.sm,
+    justifyContent: 'center',
+  },
+  pulseRing: {
+    width: 152,
+    height: 152,
+    borderRadius: 76,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   spacer: {
     flex: 1,
   },
-  incomingBottom: {
+  dockContainer: {
     width: '100%',
-    alignItems: 'center',
-    paddingBottom: Spacing.xl,
-    gap: 44,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.xl,
+    gap: Spacing.xl,
   },
-  messagePill: {
+  dockRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.xs,
+  },
+  dockCol: {
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 20,
+    width: 72,
   },
-  answerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    width: '100%',
-    paddingHorizontal: Spacing.xl,
-  },
-  answerCol: {
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  roundBtnWrap: {
-    width: Dimensions.inCallAnswerSize,
-    height: Dimensions.inCallAnswerSize,
-    borderRadius: Dimensions.inCallAnswerSize / 2,
-    overflow: 'hidden',
-    elevation: 4,
-  },
-  roundBtnPress: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  inCallBottom: {
-    width: '100%',
-    paddingBottom: Spacing.lg,
-    gap: Spacing.xl,
-  },
-  controlsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: Spacing.xl,
-  },
-  ctrlCol: {
-    alignItems: 'center',
-    width: 84,
-    gap: 6,
-  },
-  ctrlWrap: {
-    width: Dimensions.inCallControlSize,
-    height: Dimensions.inCallControlSize,
-    borderRadius: Dimensions.inCallControlSize / 2,
+  dockCircleWrap: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     overflow: 'hidden',
   },
-  ctrlPress: {
+  dockCirclePress: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -686,7 +915,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   endCallPill: {
-    width: 84,
+    width: 112,
     height: 60,
     borderRadius: 30,
     overflow: 'hidden',
@@ -696,10 +925,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  keypadBottom: {
-    width: '100%',
-    paddingHorizontal: Spacing.sm,
+  moreSheetInner: {
+    gap: Spacing.md,
+  },
+  moreHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.xs,
+  },
+  moreCard: {
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  moreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.lg,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 15,
+  },
+  keypadCloseBtn: {
+    alignSelf: 'flex-start',
+    padding: 4,
+    marginBottom: -8,
   },
   keypadFooter: {
     flexDirection: 'row',

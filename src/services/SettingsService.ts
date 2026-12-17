@@ -23,6 +23,12 @@ export const DEFAULT_SETTINGS: AppSettingsState = {
   lastBackupCount: 0,
   lastBackupFile: null,
   lastBackupError: null,
+  contactDefaultSim: {},
+  quickResponses: [
+    "Can't talk right now. What's up?",
+    "I'll call you right back.",
+    "I'm in a meeting, text me.",
+  ],
 };
 
 export async function loadSettings(): Promise<AppSettingsState> {
