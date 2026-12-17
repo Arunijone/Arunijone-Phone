@@ -1,0 +1,350 @@
+import {NativeModules, NativeEventEmitter, Platform} from 'react-native';
+import {
+  AudioRoute,
+  AudioState,
+  BlockedNumber,
+  CallUi,
+  ContactAccount,
+  ContactDetail,
+  ContactSummary,
+  MessagingAppInfo,
+  RecentCall,
+  SimAccount,
+} from '../types';
+
+const {
+  DialerRoleModule,
+  ContactsModule,
+  CallLogModule,
+  BlockedNumbersModule,
+  CallModule,
+  SystemUtilsModule,
+} = NativeModules;
+
+export const callEventEmitter = CallModule
+  ? new NativeEventEmitter(CallModule)
+  : null;
+
+export const DialerBridge = {
+  async isDefaultDialer(): Promise<boolean> {
+    if (Platform.OS !== 'android' || !DialerRoleModule) {
+      return false;
+    }
+    return Boolean(await DialerRoleModule.isDefaultDialer());
+  },
+  async requestDefaultDialer(): Promise<boolean> {
+    if (Platform.OS !== 'android' || !DialerRoleModule) {
+      return false;
+    }
+    return Boolean(await DialerRoleModule.requestDefaultDialer());
+  },
+  async getDynamicColors(
+    isDark: boolean,
+  ): Promise<Record<string, string> | null> {
+    if (Platform.OS !== 'android' || !DialerRoleModule?.getDynamicColors) {
+      return null;
+    }
+    try {
+      return await DialerRoleModule.getDynamicColors(isDark);
+    } catch {
+      return null;
+    }
+  },
+};
+
+export const ContactsBridge = {
+  async getContacts(
+    sortOrder: string,
+    nameFormat: string,
+    preferNicknames: boolean,
+    hiddenAccounts: string[],
+  ): Promise<ContactSummary[]> {
+    if (!ContactsModule) {
+      return [];
+    }
+    return (
+      (await ContactsModule.getContacts(
+        sortOrder,
+        nameFormat,
+        preferNicknames,
+        hiddenAccounts,
+      )) || []
+    );
+  },
+  async getContactDetail(id: string): Promise<ContactDetail | null> {
+    if (!ContactsModule) {
+      return null;
+    }
+    return await ContactsModule.getContactDetail(id);
+  },
+  async lookupNumber(number: string): Promise<{
+    contactId: string;
+    name: string;
+    photoUri: string | null;
+    label: string | null;
+  } | null> {
+    if (!ContactsModule) {
+      return null;
+    }
+    return await ContactsModule.lookupNumber(number);
+  },
+  async toggleStarred(contactId: string, starred: boolean): Promise<boolean> {
+    if (!ContactsModule) {
+      return false;
+    }
+    return Boolean(await ContactsModule.toggleStarred(contactId, starred));
+  },
+  async deleteContact(contactId: string): Promise<boolean> {
+    if (!ContactsModule) {
+      return false;
+    }
+    return Boolean(await ContactsModule.deleteContact(contactId));
+  },
+  async saveContact(
+    contact: Partial<ContactDetail> & {id?: string},
+  ): Promise<string | null> {
+    if (!ContactsModule) {
+      return null;
+    }
+    return await ContactsModule.saveContact(contact);
+  },
+  async getAccounts(): Promise<ContactAccount[]> {
+    if (!ContactsModule) {
+      return [];
+    }
+    return (await ContactsModule.getAccounts()) || [];
+  },
+  async shareContactVcf(contactId: string): Promise<boolean> {
+    if (!ContactsModule) {
+      return false;
+    }
+    return Boolean(await ContactsModule.shareContactVcf(contactId));
+  },
+  async exportContactsVcf(): Promise<number> {
+    if (!ContactsModule) {
+      return 0;
+    }
+    return Number(await ContactsModule.exportContactsVcf());
+  },
+  async importContactsVcf(): Promise<number> {
+    if (!ContactsModule) {
+      return 0;
+    }
+    return Number(await ContactsModule.importContactsVcf());
+  },
+  async pickRingtone(currentUri: string | null): Promise<string | null> {
+    if (!ContactsModule) {
+      return currentUri;
+    }
+    return await ContactsModule.pickRingtone(currentUri);
+  },
+  async setSendToVoicemail(
+    contactId: string,
+    enabled: boolean,
+  ): Promise<boolean> {
+    if (!ContactsModule) {
+      return false;
+    }
+    return Boolean(
+      await ContactsModule.setSendToVoicemail(contactId, enabled),
+    );
+  },
+  async pickBackupFolder(): Promise<{uri: string; name: string} | null> {
+    if (!ContactsModule) {
+      return null;
+    }
+    return await ContactsModule.pickBackupFolder();
+  },
+  async runBackupNow(
+    folderUri: string,
+    keep: number,
+  ): Promise<{count: number; file: string | null; error: string | null}> {
+    if (!ContactsModule) {
+      return {count: 0, file: null, error: 'native_unavailable'};
+    }
+    return await ContactsModule.runBackupNow(folderUri, keep);
+  },
+};
+
+export const CallLogBridge = {
+  async getRecents(missedOnly: boolean): Promise<RecentCall[]> {
+    if (!CallLogModule) {
+      return [];
+    }
+    return (await CallLogModule.getRecents(missedOnly)) || [];
+  },
+  async getHistoryForNumbers(numbers: string[]): Promise<RecentCall[]> {
+    if (!CallLogModule) {
+      return [];
+    }
+    return (await CallLogModule.getHistoryForNumbers(numbers)) || [];
+  },
+  async deleteCallLogIds(ids: string[]): Promise<boolean> {
+    if (!CallLogModule) {
+      return false;
+    }
+    return Boolean(await CallLogModule.deleteCallLogIds(ids));
+  },
+  async clearCallLog(): Promise<boolean> {
+    if (!CallLogModule) {
+      return false;
+    }
+    return Boolean(await CallLogModule.clearCallLog());
+  },
+  async getLastOutgoingNumber(): Promise<string> {
+    if (!CallLogModule) {
+      return '';
+    }
+    return (await CallLogModule.getLastOutgoingNumber()) || '';
+  },
+  clearMissedCallNotifications(): void {
+    CallLogModule?.clearMissedCallNotifications?.();
+  },
+};
+
+export const BlockedBridge = {
+  async canBlock(): Promise<boolean> {
+    if (!BlockedNumbersModule) {
+      return false;
+    }
+    return Boolean(await BlockedNumbersModule.canBlock());
+  },
+  async getBlockedNumbers(): Promise<BlockedNumber[]> {
+    if (!BlockedNumbersModule) {
+      return [];
+    }
+    return (await BlockedNumbersModule.getBlockedNumbers()) || [];
+  },
+  async blockNumber(number: string): Promise<boolean> {
+    if (!BlockedNumbersModule) {
+      return false;
+    }
+    return Boolean(await BlockedNumbersModule.blockNumber(number));
+  },
+  async unblockNumber(number: string): Promise<boolean> {
+    if (!BlockedNumbersModule) {
+      return false;
+    }
+    return Boolean(await BlockedNumbersModule.unblockNumber(number));
+  },
+};
+
+export const CallBridge = {
+  async placeCall(
+    number: string,
+    phoneAccountId?: string | null,
+  ): Promise<boolean> {
+    if (!CallModule) {
+      return false;
+    }
+    return Boolean(await CallModule.placeCall(number, phoneAccountId ?? null));
+  },
+  async callVoicemail(): Promise<boolean> {
+    if (!CallModule) {
+      return false;
+    }
+    return Boolean(await CallModule.callVoicemail());
+  },
+  async getSimAccounts(): Promise<SimAccount[]> {
+    if (!CallModule) {
+      return [];
+    }
+    return (await CallModule.getSimAccounts()) || [];
+  },
+  async getCalls(): Promise<CallUi[]> {
+    if (!CallModule) {
+      return [];
+    }
+    return (await CallModule.getCalls()) || [];
+  },
+  async getAudioState(): Promise<AudioState> {
+    if (!CallModule) {
+      return {isMuted: false, route: 'earpiece', supportedRoutes: ['earpiece', 'speaker']};
+    }
+    return await CallModule.getAudioState();
+  },
+  answerCall(callId: string): void {
+    CallModule?.answerCall?.(callId);
+  },
+  rejectCall(callId: string, message?: string | null): void {
+    CallModule?.rejectCall?.(callId, message ?? null);
+  },
+  endCall(callId: string): void {
+    CallModule?.endCall?.(callId);
+  },
+  holdCall(callId: string, hold: boolean): void {
+    CallModule?.holdCall?.(callId, hold);
+  },
+  swapCalls(): void {
+    CallModule?.swapCalls?.();
+  },
+  mergeCalls(): void {
+    CallModule?.mergeCalls?.();
+  },
+  setMuted(muted: boolean): void {
+    CallModule?.setMuted?.(muted);
+  },
+  setAudioRoute(route: AudioRoute): void {
+    CallModule?.setAudioRoute?.(route);
+  },
+  playDtmf(callId: string, digit: string): void {
+    CallModule?.playDtmf?.(callId, digit);
+  },
+  stopDtmf(callId: string): void {
+    CallModule?.stopDtmf?.(callId);
+  },
+};
+
+export const SystemBridge = {
+  playDialpadTone(digit: string): void {
+    SystemUtilsModule?.playDialpadTone?.(digit);
+  },
+  performHapticTap(): void {
+    SystemUtilsModule?.performHapticTap?.();
+  },
+  openSms(number: string, body?: string): void {
+    SystemUtilsModule?.openSms?.(number, body ?? null);
+  },
+  openEmail(email: string): void {
+    SystemUtilsModule?.openEmail?.(email);
+  },
+  openUrl(url: string): void {
+    SystemUtilsModule?.openUrl?.(url);
+  },
+  openAppSettings(): void {
+    SystemUtilsModule?.openAppSettings?.();
+  },
+  openVoicemailSettings(): void {
+    SystemUtilsModule?.openVoicemailSettings?.();
+  },
+  openCallingAccountsSettings(): void {
+    SystemUtilsModule?.openCallingAccountsSettings?.();
+  },
+  async getInstalledMessagingApps(): Promise<MessagingAppInfo[]> {
+    if (!SystemUtilsModule) {
+      return [];
+    }
+    return (await SystemUtilsModule.getInstalledMessagingApps()) || [];
+  },
+  openMessagingApp(packageName: string, number: string): void {
+    SystemUtilsModule?.openMessagingApp?.(packageName, number);
+  },
+  async getAppVersion(): Promise<string> {
+    if (!SystemUtilsModule) {
+      return '1.0.0';
+    }
+    return (await SystemUtilsModule.getAppVersion()) || '1.0.0';
+  },
+  async hasClipboardPhoneNumber(): Promise<boolean> {
+    if (!SystemUtilsModule) {
+      return false;
+    }
+    return Boolean(await SystemUtilsModule.hasClipboardPhoneNumber());
+  },
+  async getClipboardText(): Promise<string> {
+    if (!SystemUtilsModule) {
+      return '';
+    }
+    return (await SystemUtilsModule.getClipboardText()) || '';
+  },
+};
