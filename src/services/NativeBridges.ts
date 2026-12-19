@@ -11,6 +11,8 @@ import {
   MessagingAppInfo,
   RecentCall,
   SimAccount,
+  SpamClassificationInfo,
+  SpamConfigInfo,
 } from '../types';
 
 const {
@@ -20,6 +22,7 @@ const {
   BlockedNumbersModule,
   CallModule,
   SystemUtilsModule,
+  SpamModule,
 } = NativeModules;
 
 export const callEventEmitter = CallModule
@@ -38,6 +41,18 @@ export const DialerBridge = {
       return false;
     }
     return Boolean(await DialerRoleModule.requestDefaultDialer());
+  },
+  async isCallScreeningApp(): Promise<boolean> {
+    if (Platform.OS !== 'android' || !DialerRoleModule?.isCallScreeningApp) {
+      return false;
+    }
+    return Boolean(await DialerRoleModule.isCallScreeningApp());
+  },
+  async requestCallScreeningRole(): Promise<boolean> {
+    if (Platform.OS !== 'android' || !DialerRoleModule?.requestCallScreeningRole) {
+      return false;
+    }
+    return Boolean(await DialerRoleModule.requestCallScreeningRole());
   },
   async getDynamicColors(
     isDark: boolean,
@@ -381,6 +396,18 @@ export const CallBridge = {
   stopPlayback(): void {
     CallModule?.stopPlayback?.();
   },
+  async saveTranscript(id: string, transcript: string): Promise<boolean> {
+    if (!CallModule?.saveTranscript) {
+      return false;
+    }
+    return Boolean(await CallModule.saveTranscript(id, transcript));
+  },
+  async shareRecording(filePath: string): Promise<boolean> {
+    if (!CallModule?.shareRecording) {
+      return false;
+    }
+    return Boolean(await CallModule.shareRecording(filePath));
+  },
 };
 
 export const SystemBridge = {
@@ -417,15 +444,25 @@ export const SystemBridge = {
   openMessagingApp(packageName: string, number: string): void {
     SystemUtilsModule?.openMessagingApp?.(packageName, number);
   },
-  startMeetCall(packageName: string, target: string, isVideo: boolean): void {
-    SystemUtilsModule?.startMeetCall?.(packageName, target, isVideo);
+  async startMeetCall(
+    packageName: string,
+    target: string,
+    isVideo: boolean,
+  ): Promise<{status: string; message: string}> {
+    if (!SystemUtilsModule?.startMeetCall) {
+      return {status: 'failed', message: 'Google Meet bridge unavailable'};
+    }
+    return await SystemUtilsModule.startMeetCall(packageName, target, isVideo);
   },
-  openWhatsAppAction(
+  async openWhatsAppAction(
     packageName: string,
     number: string,
     action: 'message' | 'video' | 'voice',
-  ): void {
-    SystemUtilsModule?.openWhatsAppAction?.(packageName, number, action);
+  ): Promise<{status: string; message: string}> {
+    if (!SystemUtilsModule?.openWhatsAppAction) {
+      return {status: 'failed', message: 'WhatsApp bridge unavailable'};
+    }
+    return await SystemUtilsModule.openWhatsAppAction(packageName, number, action);
   },
   async getAppVersion(): Promise<string> {
     if (!SystemUtilsModule) {
@@ -453,5 +490,63 @@ export const SystemBridge = {
   },
   startVideoCall(number: string): void {
     SystemUtilsModule?.startVideoCall?.(number);
+  },
+};
+
+export const SpamBridge = {
+  async classifyNumbers(
+    numbers: string[],
+  ): Promise<Record<string, SpamClassificationInfo>> {
+    if (Platform.OS !== 'android' || !SpamModule?.classifyNumbers || numbers.length === 0) {
+      return {};
+    }
+    return (await SpamModule.classifyNumbers(numbers)) || {};
+  },
+  async markAsSafe(number: string, safe = true): Promise<boolean> {
+    if (Platform.OS !== 'android' || !SpamModule?.markAsSafe) {
+      return false;
+    }
+    return Boolean(await SpamModule.markAsSafe(number, safe));
+  },
+  async reportSpam(
+    number: string,
+    category = 'spam',
+  ): Promise<{ok: boolean; duplicate: boolean; e164: string}> {
+    if (Platform.OS !== 'android' || !SpamModule?.reportSpam) {
+      return {ok: false, duplicate: false, e164: ''};
+    }
+    return await SpamModule.reportSpam(number, category);
+  },
+  async getSpamConfig(): Promise<SpamConfigInfo | null> {
+    if (Platform.OS !== 'android' || !SpamModule?.getSpamConfig) {
+      return null;
+    }
+    return await SpamModule.getSpamConfig();
+  },
+  async setSpamConfig(patch: Partial<SpamConfigInfo>): Promise<boolean> {
+    if (Platform.OS !== 'android' || !SpamModule?.setSpamConfig) {
+      return false;
+    }
+    return Boolean(await SpamModule.setSpamConfig(patch));
+  },
+  async syncSpamDatabase(): Promise<{
+    success: boolean;
+    importedCount: number;
+    skippedNotModified: boolean;
+    error: string;
+    lastSyncAt: number;
+    totalCount: number;
+  }> {
+    if (Platform.OS !== 'android' || !SpamModule?.syncSpamDatabase) {
+      return {
+        success: false,
+        importedCount: 0,
+        skippedNotModified: false,
+        error: 'Unavailable',
+        lastSyncAt: 0,
+        totalCount: 0,
+      };
+    }
+    return await SpamModule.syncSpamDatabase();
   },
 };

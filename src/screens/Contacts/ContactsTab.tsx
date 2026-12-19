@@ -25,7 +25,14 @@ interface ContactsTabProps {
 
 type ContactRow =
   | {kind: 'header'; key: string; letter: string}
-  | {kind: 'item'; key: string; contact: ContactSummary; index: number; count: number};
+  | {
+      kind: 'item';
+      key: string;
+      contact: ContactSummary;
+      phoneNumber?: string;
+      index: number;
+      count: number;
+    };
 
 function matchesQuery(c: ContactSummary, q: string): boolean {
   if (
@@ -56,6 +63,34 @@ export const ContactsTab: React.FC<ContactsTabProps> = ({
     const all = contacts || [];
     const favs = all.filter(c => c.starred);
     const filtered = q ? all.filter(c => matchesQuery(c, q)) : all;
+
+    if (q) {
+      const searchItems: Array<{contact: ContactSummary; phoneNumber?: string}> = [];
+      for (const c of filtered) {
+        if (c.numbers.length > 0) {
+          for (const num of c.numbers) {
+            searchItems.push({contact: c, phoneNumber: num});
+          }
+        } else {
+          searchItems.push({contact: c});
+        }
+      }
+      const built: ContactRow[] = [];
+      if (searchItems.length > 0) {
+        built.push({kind: 'header', key: 'h_search', letter: 'All contacts'});
+        searchItems.forEach((entry, index) => {
+          built.push({
+            kind: 'item',
+            key: `${entry.contact.id}_${index}`,
+            contact: entry.contact,
+            phoneNumber: entry.phoneNumber,
+            index,
+            count: searchItems.length,
+          });
+        });
+      }
+      return {favorites: favs, rows: built, sectionIndices: new Map<string, number>()};
+    }
 
     const groups = new Map<string, ContactSummary[]>();
     for (const c of filtered) {
@@ -254,7 +289,10 @@ export const ContactsTab: React.FC<ContactsTabProps> = ({
             );
           }
 
-          const {contact, index, count} = item;
+          const {contact, phoneNumber, index, count} = item;
+          const displayNum = phoneNumber || contact.numbers[0] || '';
+          const nameLower = contact.name.toLowerCase();
+          const matchIdx = q ? nameLower.indexOf(q.toLowerCase()) : -1;
           return (
             <View style={styles.entryPad}>
               <SegmentedItem
@@ -269,28 +307,40 @@ export const ContactsTab: React.FC<ContactsTabProps> = ({
                     size={Dimensions.avatarSmall}
                   />
                   <View style={styles.contactTextCol}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        Typography.bodyLarge,
-                        {color: colors.onSurface},
-                      ]}>
-                      {contact.name}
-                    </Text>
-                    {contact.numbers[0] ? (
+                    {matchIdx >= 0 ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                        {contact.name.slice(0, matchIdx)}
+                        <Text style={{color: colors.primary, fontWeight: '600'}}>
+                          {contact.name.slice(matchIdx, matchIdx + q.length)}
+                        </Text>
+                        {contact.name.slice(matchIdx + q.length)}
+                      </Text>
+                    ) : (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          Typography.bodyLarge,
+                          {color: colors.onSurface},
+                        ]}>
+                        {contact.name}
+                      </Text>
+                    )}
+                    {displayNum ? (
                       <Text
                         numberOfLines={1}
                         style={[
                           Typography.bodySmall,
                           {color: colors.onSurfaceVariant},
                         ]}>
-                        {contact.numbers[0]}
+                        {q ? `Phone ${displayNum}` : displayNum}
                       </Text>
                     ) : null}
                   </View>
-                  {contact.numbers[0] ? (
+                  {displayNum ? (
                     <Pressable
-                      onPress={() => placeCall(contact.numbers[0], undefined, contact.id)}
+                      onPress={() => placeCall(displayNum, undefined, contact.id)}
                       android_ripple={{
                         color: colors.outlineVariant,
                         borderless: true,

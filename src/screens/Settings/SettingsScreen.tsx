@@ -27,6 +27,7 @@ import {
   ContactAccount,
   MessagingAppInfo,
   NameOrder,
+  SpamConfigInfo,
   ThemeMode,
 } from '../../types';
 import {
@@ -35,7 +36,13 @@ import {
   SegmentedItem,
 } from '../../components/common/SegmentedGroup';
 import {ChoiceDialog, ChoiceOption} from '../../components/common/ConfirmDialog';
-import {CallBridge, ContactsBridge, SystemBridge} from '../../services/NativeBridges';
+import {
+  CallBridge,
+  ContactsBridge,
+  DialerBridge,
+  SpamBridge,
+  SystemBridge,
+} from '../../services/NativeBridges';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -56,8 +63,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [backingUp, setBackingUp] = useState(false);
 
   const [subModal, setSubModal] = useState<
-    'display' | 'sounds' | 'quick_responses' | 'call_recording' | null
+    | 'display'
+    | 'sounds'
+    | 'quick_responses'
+    | 'call_recording'
+    | 'caller_id_spam'
+    | null
   >(null);
+  const [spamCfg, setSpamCfg] = useState<SpamConfigInfo | null>(null);
+  const [isScreeningApp, setIsScreeningApp] = useState(false);
+  const [syncingSpam, setSyncingSpam] = useState(false);
+
+  useEffect(() => {
+    SpamBridge.getSpamConfig().then(setSpamCfg);
+    DialerBridge.isCallScreeningApp().then(setIsScreeningApp);
+  }, []);
   const [recordings, setRecordings] = useState<CallRecordingItem[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
@@ -180,18 +200,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* --- Call Assist --- */}
         <ListHeader title="Call Assist" />
         <SegmentedGroup>
-          <ToggleRow
+          <SettingRow
             index={0}
             count={1}
             icon="campaign"
             title="Caller ID and spam"
             summary={
-              isDefaultDialer
-                ? 'Block commercial advertising (400) calls'
-                : 'Set as default phone app to enable call screening'
+              spamCfg
+                ? `${spamCfg.totalCount} spam numbers · ${
+                    spamCfg.autoBlockConfirmedSpam ? 'Auto-block on' : 'Warnings only'
+                  }`
+                : 'Configure spam detection & offline database'
             }
-            checked={settings.blockCommercialCalls}
-            onChange={v => updateSettings({blockCommercialCalls: v})}
+            onPress={() => {
+              SpamBridge.getSpamConfig().then(setSpamCfg);
+              DialerBridge.isCallScreeningApp().then(setIsScreeningApp);
+              setSubModal('caller_id_spam');
+            }}
           />
         </SegmentedGroup>
 
@@ -1009,6 +1034,121 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               system restrictions limit direct downlink audio capture for
               third-party apps; use Speaker for clearest two-way audio.
             </Text>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={subModal === 'caller_id_spam'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            onPress={() => {}}
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Caller ID & spam
+            </Text>
+            <SegmentedGroup>
+              <SettingRow
+                index={0}
+                count={4}
+                icon="check"
+                title="Call screening role"
+                summary={
+                  isScreeningApp
+                    ? 'Active (CallScreeningService enabled)'
+                    : 'Tap to enable Android call screening'
+                }
+                onPress={async () => {
+                  const ok = await DialerBridge.requestCallScreeningRole();
+                  setIsScreeningApp(ok);
+                  ToastAndroid.show(
+                    ok ? 'Call screening enabled' : 'Call screening role not granted',
+                    ToastAndroid.SHORT,
+                  );
+                }}
+              />
+              <ToggleRow
+                index={1}
+                count={4}
+                icon="block"
+                title="Auto-block confirmed spam"
+                summary="Silently reject confirmed spam (suspected spam still warns)"
+                checked={Boolean(spamCfg?.autoBlockConfirmedSpam)}
+                onChange={async v => {
+                  await SpamBridge.setSpamConfig({autoBlockConfirmedSpam: v});
+                  setSpamCfg(await SpamBridge.getSpamConfig());
+                }}
+              />
+              <SettingRow
+                index={2}
+                count={4}
+                icon="sort"
+                title="Confirmed spam threshold"
+                summary={`${spamCfg?.confirmedThreshold ?? 3} community reports`}
+                onPress={() =>
+                  setChoiceModal({
+                    title: 'Confirmed spam threshold',
+                    options: [
+                      {value: 2, label: '2 reports'},
+                      {value: 3, label: '3 reports (Recommended)'},
+                      {value: 5, label: '5 reports (Strict)'},
+                    ],
+                    selected: spamCfg?.confirmedThreshold ?? 3,
+                    onSelect: async v => {
+                      await SpamBridge.setSpamConfig({confirmedThreshold: v});
+                      setSpamCfg(await SpamBridge.getSpamConfig());
+                    },
+                  })
+                }
+              />
+              <SettingRow
+                index={3}
+                count={4}
+                icon="backup"
+                title={syncingSpam ? 'Syncing spam database…' : 'Sync spam database now'}
+                summary={
+                  spamCfg
+                    ? `${spamCfg.totalCount} records · ${
+                        spamCfg.lastSyncAt
+                          ? `Synced ${new Date(spamCfg.lastSyncAt).toLocaleDateString()}`
+                          : 'Not synced yet'
+                      }`
+                    : 'OpenCallShield offline database'
+                }
+                onPress={async () => {
+                  if (syncingSpam) {
+                    return;
+                  }
+                  setSyncingSpam(true);
+                  const res = await SpamBridge.syncSpamDatabase();
+                  setSyncingSpam(false);
+                  setSpamCfg(await SpamBridge.getSpamConfig());
+                  ToastAndroid.show(
+                    res.success
+                      ? res.skippedNotModified
+                        ? 'Spam database already up to date'
+                        : `Synced ${res.importedCount} spam numbers`
+                      : `Sync failed (${res.error || 'offline'})`,
+                    ToastAndroid.SHORT,
+                  );
+                }}
+              />
+            </SegmentedGroup>
           </Pressable>
         </Pressable>
       </Modal>

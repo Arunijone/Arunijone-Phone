@@ -1,13 +1,15 @@
 import React, {useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {AppIcon, IconName, Spacing, Typography, useTheme} from '../../theme';
-import {CallType, RecentCall} from '../../types';
-import {formatDayHeader, formatRelativeTime} from '../../utils/phoneUtils';
+import {CallRecordingItem, CallType, RecentCall} from '../../types';
+import {formatDayHeader, formatDuration, formatRelativeTime, samePhone} from '../../utils/phoneUtils';
 
 interface CallHistoryCardProps {
   history: RecentCall[];
   showNumber?: boolean;
   maxInitial?: number;
+  recordings?: CallRecordingItem[];
+  onListenRecording?: (rec: CallRecordingItem) => void;
 }
 
 function getCallTypeMeta(type: CallType): {
@@ -34,8 +36,10 @@ export const CallHistoryCard: React.FC<CallHistoryCardProps> = ({
   history,
   showNumber = false,
   maxInitial = 2,
+  recordings = [],
+  onListenRecording,
 }) => {
-  const {colors} = useTheme();
+  const {colors, isDark} = useTheme();
   const [expanded, setExpanded] = useState(false);
 
   if (history.length === 0) {
@@ -69,6 +73,10 @@ export const CallHistoryCard: React.FC<CallHistoryCardProps> = ({
           : colors.onSurfaceVariant;
         const isLast = idx === visible.length - 1 && !hasMore;
 
+        const matchedRec = recordings.find(
+          r => r.number && samePhone(r.number, item.number),
+        );
+
         return (
           <View
             key={item.id}
@@ -84,12 +92,41 @@ export const CallHistoryCard: React.FC<CallHistoryCardProps> = ({
               <AppIcon name={meta.icon} size={18} color={iconColor} />
             </View>
             <View style={styles.textCol}>
+              <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+                <Text
+                  style={[
+                    Typography.bodyLarge,
+                    {color: isMissed ? colors.missedRed : colors.onSurface},
+                  ]}>
+                  {meta.label}
+                </Text>
+                <View
+                  style={{
+                    borderWidth: 1,
+                    borderColor: colors.onSurfaceVariant,
+                    borderRadius: 3,
+                    paddingHorizontal: 3,
+                    paddingVertical: 0.5,
+                  }}>
+                  <Text
+                    style={{
+                      fontSize: 8.5,
+                      fontWeight: '700',
+                      color: colors.onSurfaceVariant,
+                      lineHeight: 11,
+                    }}>
+                    HD
+                  </Text>
+                </View>
+              </View>
               <Text
-                style={[
-                  Typography.bodyLarge,
-                  {color: isMissed ? colors.missedRed : colors.onSurface},
-                ]}>
-                {meta.label}
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: '600',
+                  color: isDark ? '#E3B341' : '#9E6B00',
+                  marginTop: 1,
+                }}>
+                SIM 1
               </Text>
               <Text
                 style={[
@@ -99,7 +136,28 @@ export const CallHistoryCard: React.FC<CallHistoryCardProps> = ({
                 {showNumber && item.formattedNumber
                   ? item.formattedNumber
                   : item.formattedNumber || formatDayHeader(item.date)}
+                {item.duration > 0 ? ` · ${formatDuration(item.duration)}` : ''}
               </Text>
+              {matchedRec && onListenRecording ? (
+                <Pressable
+                  onPress={() => onListenRecording(matchedRec)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    marginTop: 6,
+                    paddingVertical: 2,
+                  }}>
+                  <AppIcon name="mic" size={15} color={colors.onSurfaceVariant} />
+                  <Text
+                    style={[
+                      Typography.labelMedium,
+                      {color: colors.onSurfaceVariant},
+                    ]}>
+                    Listen to recording
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
             <Text
               style={[

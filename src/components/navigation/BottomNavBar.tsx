@@ -48,7 +48,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       style={[
         styles.bar,
         {
-          backgroundColor: colors.surfaceContainer,
+          backgroundColor: colors.surfaceContainerLow,
           paddingBottom: Math.max(insets.bottom, 8),
           height: Dimensions.bottomNavHeight + Math.max(insets.bottom, 8),
         },

@@ -9,6 +9,7 @@ import com.hostynphone.calllog.CallLogModule
 import com.hostynphone.calls.CallModule
 import com.hostynphone.contacts.ContactsModule
 import com.hostynphone.dialer.DialerRoleModule
+import com.hostynphone.spam.SpamModule
 import com.hostynphone.utils.SystemUtilsModule
 
 class HostynPackage : ReactPackage {
@@ -19,6 +20,7 @@ class HostynPackage : ReactPackage {
         BlockedNumbersModule(reactContext),
         CallModule(reactContext),
         SystemUtilsModule(reactContext),
+        SpamModule(reactContext),
     )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()

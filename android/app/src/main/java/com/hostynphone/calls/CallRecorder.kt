@@ -1,12 +1,14 @@
 package com.hostynphone.calls
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
+import androidx.core.content.FileProvider
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
@@ -141,6 +143,7 @@ object CallRecorder {
         putDouble("date", obj.optDouble("date", 0.0))
         putDouble("durationMs", obj.optDouble("durationMs", 0.0))
         putDouble("sizeBytes", obj.optDouble("sizeBytes", 0.0))
+        putString("transcript", obj.optString("transcript", ""))
     }
 
     fun list(context: Context): WritableArray {
@@ -186,6 +189,54 @@ object CallRecorder {
         val dir = recordingsDir(context)
         dir.listFiles()?.forEach { it.delete() }
         return true
+    }
+
+    fun saveTranscript(context: Context, id: String, transcript: String): Boolean {
+        return try {
+            val dir = recordingsDir(context)
+            val audio = File(dir, "$id.m4a")
+            val metaFile = File(dir, "$id.json")
+            val obj = if (metaFile.exists()) {
+                JSONObject(metaFile.readText())
+            } else {
+                JSONObject().apply {
+                    put("id", id)
+                    put("fileName", audio.name)
+                    put("filePath", audio.absolutePath)
+                    put("number", "")
+                    put("name", id)
+                    put("date", audio.lastModified())
+                    put("durationMs", if (audio.exists()) readDuration(audio) else 0L)
+                    put("sizeBytes", if (audio.exists()) audio.length() else 0L)
+                }
+            }
+            obj.put("transcript", transcript)
+            metaFile.writeText(obj.toString())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun share(context: Context, filePath: String): Boolean {
+        val f = File(filePath)
+        if (!f.exists()) return false
+        return try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, "Share call recording").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @Synchronized

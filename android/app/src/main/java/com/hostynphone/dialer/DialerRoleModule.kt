@@ -13,6 +13,7 @@ class DialerRoleModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext), ActivityEventListener {
 
     private var rolePromise: Promise? = null
+    private var screeningRolePromise: Promise? = null
 
     init {
         reactContext.addActivityEventListener(this)
@@ -62,6 +63,53 @@ class DialerRoleModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun isCallScreeningApp(promise: Promise) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val tm = reactContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            promise.resolve(tm?.defaultDialerPackage == reactContext.packageName)
+            return
+        }
+        try {
+            val rm = reactContext.getSystemService(RoleManager::class.java)
+            promise.resolve(rm != null && rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING))
+        } catch (e: Exception) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun requestCallScreeningRole(promise: Promise) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            requestDefaultDialer(promise)
+            return
+        }
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.resolve(false)
+            return
+        }
+        try {
+            val rm = reactContext.getSystemService(RoleManager::class.java)
+            if (rm == null || !rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                promise.resolve(false)
+                return
+            }
+            if (rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+                promise.resolve(true)
+                return
+            }
+            screeningRolePromise = promise
+            activity.startActivityForResult(
+                rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),
+                REQ_SCREENING_ROLE
+            )
+        } catch (e: Exception) {
+            screeningRolePromise = null
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
     fun getDynamicColors(isDark: Boolean, promise: Promise) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             promise.resolve(null)
@@ -104,12 +152,12 @@ class DialerRoleModule(private val reactContext: ReactApplicationContext) :
                 map.putString("tertiary", hex(android.R.color.system_accent3_600))
                 map.putString("tertiaryContainer", hex(android.R.color.system_accent3_100))
                 map.putString("onTertiaryContainer", hex(android.R.color.system_accent3_900))
-                map.putString("background", hex(android.R.color.system_neutral1_10))
-                map.putString("surface", hex(android.R.color.system_neutral1_10))
+                map.putString("background", hex(android.R.color.system_neutral1_100))
+                map.putString("surface", hex(android.R.color.system_neutral1_100))
                 map.putString("onSurface", hex(android.R.color.system_neutral1_900))
                 map.putString("onSurfaceVariant", hex(android.R.color.system_neutral2_700))
                 map.putString("surfaceContainerLow", hex(android.R.color.system_neutral1_50))
-                map.putString("surfaceContainer", hex(android.R.color.system_neutral1_100))
+                map.putString("surfaceContainer", hex(android.R.color.system_neutral1_0))
                 map.putString("surfaceContainerHigh", hex(android.R.color.system_neutral1_100))
                 map.putString("surfaceContainerHighest", hex(android.R.color.system_neutral1_200))
             }
@@ -124,6 +172,15 @@ class DialerRoleModule(private val reactContext: ReactApplicationContext) :
             val tm = reactContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
             rolePromise?.resolve(tm?.defaultDialerPackage == reactContext.packageName)
             rolePromise = null
+        } else if (requestCode == REQ_SCREENING_ROLE) {
+            val held = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = reactContext.getSystemService(RoleManager::class.java)
+                rm != null && rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+            } else {
+                false
+            }
+            screeningRolePromise?.resolve(held)
+            screeningRolePromise = null
         }
     }
 
@@ -131,5 +188,6 @@ class DialerRoleModule(private val reactContext: ReactApplicationContext) :
 
     companion object {
         private const val REQ_ROLE = 4101
+        private const val REQ_SCREENING_ROLE = 4102
     }
 }

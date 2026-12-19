@@ -6,12 +6,18 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   ToastAndroid,
   View,
 } from 'react-native';
 import {AppIcon, Dimensions, IconName, Spacing, Typography, useTheme} from '../../theme';
 import {useApp} from '../../context/AppContext';
-import {CallRecordingItem, CallType, RecentCall} from '../../types';
+import {
+  CallRecordingItem,
+  CallType,
+  RecentCall,
+  SpamClassificationInfo,
+} from '../../types';
 import {formatDayHeader, formatDuration, formatRelativeTime, samePhone} from '../../utils/phoneUtils';
 import {ContactAvatar} from '../../components/contacts/ContactAvatar';
 import {SegmentedItem} from '../../components/common/SegmentedGroup';
@@ -22,8 +28,10 @@ import {
   CallBridge,
   CallLogBridge,
   DialerBridge,
+  SpamBridge,
   SystemBridge,
 } from '../../services/NativeBridges';
+import {SpamCategory} from '../../services/CommunityReportService';
 import {requestCallLogPermission} from '../../services/PermissionsService';
 
 interface RecentsTabProps {
@@ -33,7 +41,13 @@ interface RecentsTabProps {
   onAddFavorite?: () => void;
 }
 
-type RecentsFilter = 'all' | 'missed' | 'contacts' | 'non_blocked' | 'recordings';
+type RecentsFilter =
+  | 'all'
+  | 'missed'
+  | 'contacts'
+  | 'non_spam'
+  | 'spam'
+  | 'recordings';
 
 type RecentRow =
   | {kind: 'day'; key: string; title: string}
@@ -61,16 +75,18 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
   onAddContact,
   onAddFavorite,
 }) => {
-  const {colors} = useTheme();
+  const {colors, isDark} = useTheme();
   const {
     hasCallLogAccess,
     isDefaultDialer,
     contacts,
     recents,
     blockedNumbers,
+    simAccounts,
     placeCall,
     refreshAll,
   } = useApp();
+  const [speakerOut, setSpeakerOut] = useState(true);
 
   const [filter, setFilter] = useState<RecentsFilter>('all');
   const [favsExpanded, setFavsExpanded] = useState(true);
@@ -79,16 +95,56 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
   const [blockTarget, setBlockTarget] = useState<RecentCall | null>(null);
   const [recordings, setRecordings] = useState<CallRecordingItem[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [playbackPosMs, setPlaybackPosMs] = useState(0);
+  const [playbackDurMs, setPlaybackDurMs] = useState(0);
+  const [seekBarWidth, setSeekBarWidth] = useState(1);
+  const [expandedRecId, setExpandedRecId] = useState<string | null>(null);
+  const [transcriptRec, setTranscriptRec] = useState<CallRecordingItem | null>(null);
+  const [transcriptDraft, setTranscriptDraft] = useState('');
   const [selectedRecording, setSelectedRecording] = useState<CallRecordingItem | null>(null);
+  const [spamMap, setSpamMap] = useState<Record<string, SpamClassificationInfo>>({});
+  const [reportTarget, setReportTarget] = useState<RecentCall | null>(null);
+  const [reportCategory, setReportCategory] = useState<SpamCategory>('spam');
+
+  const refreshSpam = async (calls: RecentCall[]) => {
+    const nums = Array.from(new Set(calls.map(c => c.number).filter(Boolean)));
+    if (nums.length === 0) {
+      setSpamMap({});
+      return;
+    }
+    const map = await SpamBridge.classifyNumbers(nums);
+    setSpamMap(map);
+  };
 
   useEffect(() => {
-    if (filter === 'recordings') {
-      CallBridge.getRecordings().then(setRecordings);
-    } else {
-      CallBridge.stopPlayback();
-      setPlayingId(null);
+    CallBridge.getRecordings().then(setRecordings);
+  }, [recents.length, filter]);
+
+  useEffect(() => {
+    refreshSpam(recents);
+  }, [recents]);
+
+  useEffect(() => {
+    if (!playingId) {
+      return;
     }
-  }, [filter]);
+    const timer = setInterval(async () => {
+      const st = await CallBridge.getPlaybackStatus();
+      if (!st.active || st.completed) {
+        setPlayingId(null);
+        setIsAudioPlaying(false);
+        setPlaybackPosMs(0);
+        return;
+      }
+      setIsAudioPlaying(st.isPlaying);
+      setPlaybackPosMs(st.positionMs);
+      if (st.durationMs > 0) {
+        setPlaybackDurMs(st.durationMs);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [playingId]);
 
   const favorites = useMemo(
     () => (contacts || []).filter(c => c.starred),
@@ -101,6 +157,17 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
     }
   }, [hasCallLogAccess]);
 
+  const isCallBlocked = (num: string) =>
+    blockedNumbers.some(b => samePhone(b.number, num));
+
+  const isCallSpam = (c: RecentCall) => {
+    const info = spamMap[c.number];
+    return (
+      info?.classification === 'CONFIRMED_SPAM' ||
+      info?.classification === 'SUSPECTED_SPAM'
+    );
+  };
+
   const rows = useMemo<RecentRow[]>(() => {
     const filtered = recents.filter(c => {
       if (filter === 'missed') {
@@ -109,8 +176,21 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
       if (filter === 'contacts') {
         return Boolean(c.contactId);
       }
-      if (filter === 'non_blocked') {
-        return !c.isBlocked && c.type !== 'blocked';
+      if (filter === 'non_spam') {
+        return (
+          !c.isBlocked &&
+          c.type !== 'blocked' &&
+          !isCallBlocked(c.number) &&
+          !isCallSpam(c)
+        );
+      }
+      if (filter === 'spam') {
+        return (
+          c.isBlocked ||
+          c.type === 'blocked' ||
+          isCallBlocked(c.number) ||
+          isCallSpam(c)
+        );
       }
       return true;
     });
@@ -140,7 +220,7 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
       });
     });
     return out;
-  }, [recents, filter]);
+  }, [recents, filter, blockedNumbers, spamMap]);
 
   if (!hasCallLogAccess) {
     return (
@@ -166,16 +246,213 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
     );
   }
 
-  const isCallBlocked = (num: string) =>
-    blockedNumbers.some(b => samePhone(b.number, num));
-
   const filterChips: Array<{key: RecentsFilter; label: string}> = [
     {key: 'all', label: 'All'},
     {key: 'missed', label: 'Missed'},
     {key: 'contacts', label: 'Contacts'},
-    {key: 'non_blocked', label: 'Non-blocked'},
+    {key: 'non_spam', label: 'Non-spam'},
+    {key: 'spam', label: 'Spam'},
     {key: 'recordings', label: 'Recordings'},
   ];
+
+  const fmtClock = (ms: number) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  const findRecordingForCall = (call: RecentCall): CallRecordingItem | undefined =>
+    recordings.find(r => r.number && samePhone(r.number, call.number));
+
+  const renderRecordedPlayerCard = (
+    rec: CallRecordingItem,
+    callNumber: string,
+    contactId?: string | null,
+  ) => {
+    const isSelected = playingId === rec.id;
+    const isPlaying = isSelected && isAudioPlaying;
+    const totalMs = isSelected && playbackDurMs > 0 ? playbackDurMs : rec.durationMs || 0;
+    const curMs = isSelected ? playbackPosMs : 0;
+    const pct = totalMs > 0 ? Math.min(100, Math.max(0, (curMs / totalMs) * 100)) : 0;
+
+    return (
+      <View
+        style={[
+          styles.recordedCard,
+          {backgroundColor: colors.surfaceContainerHigh},
+        ]}>
+        <View style={styles.recordedHeader}>
+          <View style={styles.recordedTitleRow}>
+            <View
+              style={[
+                styles.recordedMicBadge,
+                {backgroundColor: colors.surfaceContainerLowest},
+              ]}>
+              <AppIcon name="mic" size={16} color={colors.onSurfaceVariant} />
+            </View>
+            <Text style={[Typography.titleSmall, {color: colors.onSurface}]}>
+              Recorded
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              setTranscriptRec(rec);
+              setTranscriptDraft(rec.transcript || '');
+            }}
+            android_ripple={{color: colors.outlineVariant}}
+            style={[
+              styles.transcriptBtn,
+              {backgroundColor: colors.secondaryContainer},
+            ]}>
+            <AppIcon
+              name="notes"
+              size={14}
+              color={colors.onSecondaryContainer}
+            />
+            <Text
+              style={[
+                Typography.labelMedium,
+                {color: colors.onSecondaryContainer},
+              ]}>
+              Transcript
+            </Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          onLayout={e => setSeekBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+          onPress={async e => {
+            if (totalMs <= 0) {
+              return;
+            }
+            const ratio = Math.min(
+              1,
+              Math.max(0, e.nativeEvent.locationX / seekBarWidth),
+            );
+            const target = Math.round(ratio * totalMs);
+            if (!isSelected) {
+              const ok = await CallBridge.playRecording(rec.filePath);
+              if (ok) {
+                setPlayingId(rec.id);
+                setIsAudioPlaying(true);
+                setPlaybackDurMs(rec.durationMs || 0);
+              }
+            }
+            await CallBridge.seekPlayback(target);
+            setPlaybackPosMs(target);
+          }}
+          style={styles.seekHit}>
+          <View
+            style={[
+              styles.seekTrack,
+              {backgroundColor: colors.primaryContainer},
+            ]}>
+            <View
+              style={[
+                styles.seekFill,
+                {width: `${pct}%`, backgroundColor: colors.onSurfaceVariant},
+              ]}
+            />
+          </View>
+        </Pressable>
+
+        <View style={styles.seekTimes}>
+          <Text style={[Typography.labelSmall, {color: colors.onSurfaceVariant}]}>
+            {fmtClock(curMs)}
+          </Text>
+          <Text style={[Typography.labelSmall, {color: colors.onSurfaceVariant}]}>
+            {fmtClock(totalMs)}
+          </Text>
+        </View>
+
+        <View style={styles.playerControls}>
+          <Pressable
+            onPress={async () => {
+              if (isSelected) {
+                if (isAudioPlaying) {
+                  await CallBridge.pausePlayback();
+                  setIsAudioPlaying(false);
+                } else {
+                  const ok = await CallBridge.resumePlayback();
+                  setIsAudioPlaying(ok);
+                }
+              } else {
+                const ok = await CallBridge.playRecording(rec.filePath);
+                if (ok) {
+                  setPlayingId(rec.id);
+                  setIsAudioPlaying(true);
+                  setPlaybackPosMs(0);
+                  setPlaybackDurMs(rec.durationMs || 0);
+                } else {
+                  ToastAndroid.show('Unable to play recording', ToastAndroid.SHORT);
+                }
+              }
+            }}
+            style={[styles.playPillBtn, {backgroundColor: colors.onSurfaceVariant}]}>
+            <AppIcon
+              name={isPlaying ? 'pause' : 'play_arrow'}
+              size={22}
+              color={colors.surface}
+            />
+          </Pressable>
+
+          <View style={styles.playerRightIcons}>
+            <Pressable
+              onPress={() => {
+                const next = !speakerOut;
+                setSpeakerOut(next);
+                CallBridge.setAudioRoute(next ? 'speaker' : 'earpiece');
+                ToastAndroid.show(next ? 'Speaker' : 'Phone earpiece', ToastAndroid.SHORT);
+              }}
+              style={[
+                styles.circleActionBtn,
+                {
+                  backgroundColor: speakerOut
+                    ? colors.secondaryContainer
+                    : colors.surfaceContainerLowest,
+                },
+              ]}>
+              <AppIcon
+                name={speakerOut ? 'volume_up' : 'call'}
+                size={18}
+                color={speakerOut ? colors.onSecondaryContainer : colors.onSurface}
+              />
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                const ok = await CallBridge.shareRecording(rec.filePath);
+                if (!ok) {
+                  ToastAndroid.show('Unable to share recording', ToastAndroid.SHORT);
+                }
+              }}
+              style={[
+                styles.circleActionBtn,
+                {backgroundColor: colors.surfaceContainerLowest},
+              ]}>
+              <AppIcon name="share" size={18} color={colors.onSurface} />
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                if (isSelected) {
+                  CallBridge.stopPlayback();
+                  setPlayingId(null);
+                  setIsAudioPlaying(false);
+                  setPlaybackPosMs(0);
+                }
+                await CallBridge.deleteRecording(rec.id);
+                setRecordings(await CallBridge.getRecordings());
+                ToastAndroid.show('Recording deleted', ToastAndroid.SHORT);
+              }}
+              style={[
+                styles.circleActionBtn,
+                {backgroundColor: colors.surfaceContainerLowest},
+              ]}>
+              <AppIcon name="delete" size={18} color={colors.onSurface} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  };
 
   const renderFilterHeader = () => (
     <View>
@@ -309,14 +586,16 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
           }
           contentContainerStyle={styles.listContent}
           renderItem={({item, index}) => {
-            const isPlaying = playingId === item.id;
+            const isRecExpanded = expandedRecId === item.id;
             const durSec = Math.round(item.durationMs / 1000);
             return (
               <View style={styles.entryPad}>
                 <SegmentedItem
                   index={index}
                   count={recordings.length}
-                  onPress={() => setSelectedRecording(item)}>
+                  onPress={() =>
+                    setExpandedRecId(isRecExpanded ? null : item.id)
+                  }>
                   <View style={styles.rowInner}>
                     <ContactAvatar
                       name={item.name}
@@ -324,11 +603,14 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                       size={42}
                     />
                     <View style={styles.rowCenter}>
-                      <Text
-                        numberOfLines={1}
-                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
-                        {item.name}
-                      </Text>
+                      <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+                        <Text
+                          numberOfLines={1}
+                          style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                          {item.name}
+                        </Text>
+                        <AppIcon name="mic" size={14} color={colors.primary} />
+                      </View>
                       <Text
                         numberOfLines={1}
                         style={[
@@ -339,27 +621,49 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                       </Text>
                     </View>
                     <Pressable
-                      onPress={async () => {
-                        if (isPlaying) {
-                          CallBridge.stopPlayback();
-                          setPlayingId(null);
-                        } else {
-                          const ok = await CallBridge.playRecording(item.filePath);
-                          setPlayingId(ok ? item.id : null);
-                        }
-                      }}
+                      onPress={() =>
+                        item.number && placeCall(item.number)
+                      }
                       android_ripple={{
                         color: colors.outlineVariant,
                         borderless: true,
                       }}
                       style={styles.callBtn}>
-                      <AppIcon
-                        name={isPlaying ? 'stop' : 'play_arrow'}
-                        size={24}
-                        color={colors.primary}
-                      />
+                      <AppIcon name="call" size={22} color={colors.primary} />
                     </Pressable>
                   </View>
+
+                  {isRecExpanded ? (
+                    <View style={{paddingHorizontal: Spacing.md, paddingBottom: Spacing.md, gap: Spacing.sm}}>
+                      {renderRecordedPlayerCard(item, item.number)}
+                      <View style={styles.expandedList}>
+                        <Pressable
+                          onPress={() =>
+                            item.number && SystemBridge.startVideoCall(item.number)
+                          }
+                          style={[styles.expandedListRow, {backgroundColor: colors.surfaceContainerHigh}]}>
+                          <AppIcon name="videocam" size={18} color={colors.onSurface} />
+                          <Text style={[Typography.bodyMedium, {color: colors.onSurface}]}>Video call</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            item.number && SystemBridge.openSms(item.number)
+                          }
+                          style={[styles.expandedListRow, {backgroundColor: colors.surfaceContainerHigh}]}>
+                          <AppIcon name="message" size={18} color={colors.onSurface} />
+                          <Text style={[Typography.bodyMedium, {color: colors.onSurface}]}>Message</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            item.number && onOpenNumber(item.number)
+                          }
+                          style={[styles.expandedListRow, {backgroundColor: colors.surfaceContainerHigh}]}>
+                          <AppIcon name="history" size={18} color={colors.onSurface} />
+                          <Text style={[Typography.bodyMedium, {color: colors.onSurface}]}>History</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
                 </SegmentedItem>
               </View>
             );
@@ -437,17 +741,49 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                     />
                   </Pressable>
                   <View style={styles.rowCenter}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        Typography.bodyLarge,
-                        {
-                          color: isMissed ? colors.missedRed : colors.onSurface,
-                        },
-                      ]}>
-                      {title}
-                      {call.count > 1 ? ` (${call.count})` : ''}
-                    </Text>
+                    <View style={{flexDirection: 'row', alignItems: 'center', gap: 5}}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          Typography.bodyLarge,
+                          {
+                            color: isMissed ? colors.missedRed : colors.onSurface,
+                            flexShrink: 1,
+                          },
+                        ]}>
+                        {title}
+                      </Text>
+                      {findRecordingForCall(call) ? (
+                        <AppIcon name="mic" size={14} color={colors.primary} />
+                      ) : null}
+                      <View
+                        style={{
+                          borderWidth: 1,
+                          borderColor: colors.onSurfaceVariant,
+                          borderRadius: 3,
+                          paddingHorizontal: 3,
+                          paddingVertical: 0.5,
+                        }}>
+                        <Text
+                          style={{
+                            fontSize: 8.5,
+                            fontWeight: '700',
+                            color: colors.onSurfaceVariant,
+                            lineHeight: 11,
+                          }}>
+                          HD
+                        </Text>
+                      </View>
+                      {call.count > 1 ? (
+                        <Text
+                          style={[
+                            Typography.bodyMedium,
+                            {color: colors.onSurfaceVariant},
+                          ]}>
+                          ({call.count})
+                        </Text>
+                      ) : null}
+                    </View>
                     <View style={styles.metaRow}>
                       <AppIcon
                         name={getCallIcon(call.type)}
@@ -460,11 +796,84 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                           Typography.bodySmall,
                           {color: colors.onSurfaceVariant},
                         ]}>
-                        {call.label ? `${call.label} · ` : 'Mobile · '}
+                        {call.label ? `${call.label} · ` : 'Phone · '}
                         {formatRelativeTime(call.date)}
                         {call.isCommercial ? ' · Advertising' : ''}
                       </Text>
                     </View>
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: '600',
+                        color: isDark ? '#E3B341' : '#9E6B00',
+                        marginTop: 1,
+                      }}>
+                      SIM 1
+                    </Text>
+                    {(() => {
+                      const info = spamMap[call.number];
+                      const manuallyBlocked =
+                        isCallBlocked(call.number) ||
+                        call.isBlocked ||
+                        call.type === 'blocked';
+                      const isFlagged =
+                        manuallyBlocked ||
+                        info?.classification === 'CONFIRMED_SPAM' ||
+                        info?.classification === 'SUSPECTED_SPAM';
+                      if (!isFlagged) {
+                        return null;
+                      }
+                      const badgeLabel = manuallyBlocked
+                        ? 'Blocked'
+                        : info?.classification === 'CONFIRMED_SPAM'
+                        ? 'Confirmed spam'
+                        : 'Suspected spam';
+                      const badgeColor =
+                        manuallyBlocked || info?.classification === 'CONFIRMED_SPAM'
+                          ? colors.error
+                          : '#B27800';
+                      return (
+                        <View style={{marginTop: 4, gap: 2}}>
+                          <View style={{flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap'}}>
+                            <View
+                              style={{
+                                backgroundColor: colors.errorContainer,
+                                paddingHorizontal: 7,
+                                paddingVertical: 2,
+                                borderRadius: 6,
+                              }}>
+                              <Text
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: '600',
+                                  color: badgeColor,
+                                }}>
+                                {badgeLabel}
+                              </Text>
+                            </View>
+                            {info?.category && info.category !== 'none' && info.category !== 'safe' ? (
+                              <Text style={[Typography.labelSmall, {color: colors.onSurfaceVariant}]}>
+                                {info.category}
+                                {info.reportCount > 0 ? ` · ${info.reportCount} reports` : ''}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {info?.reason ? (
+                            <Text
+                              numberOfLines={2}
+                              style={[Typography.bodySmall, {color: colors.onSurfaceVariant}]}>
+                              {info.reason}
+                            </Text>
+                          ) : manuallyBlocked ? (
+                            <Text
+                              numberOfLines={1}
+                              style={[Typography.bodySmall, {color: colors.onSurfaceVariant}]}>
+                              In your blocked numbers list
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })()}
                   </View>
                   <Pressable
                     onPress={() =>
@@ -481,53 +890,150 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
                 </View>
 
                 {isExpanded ? (
-                  <View style={styles.expandedDrawer}>
-                    <Pressable
-                      onPress={() => SystemBridge.openSms(call.number)}
-                      android_ripple={{color: colors.outlineVariant}}
-                      style={[
-                        styles.expandedAction,
-                        {backgroundColor: colors.surfaceContainerHigh},
-                      ]}>
-                      <AppIcon
-                        name="message"
-                        size={18}
-                        color={colors.onSurface}
-                      />
-                      <Text
+                  <View style={{paddingHorizontal: Spacing.md, paddingBottom: Spacing.md, gap: Spacing.sm}}>
+                    {(() => {
+                      const matchedRec = findRecordingForCall(call);
+                      return matchedRec
+                        ? renderRecordedPlayerCard(matchedRec, call.number, call.contactId)
+                        : null;
+                    })()}
+                    <View style={styles.expandedList}>
+                      <Pressable
+                        onPress={() => SystemBridge.startVideoCall(call.number)}
+                        android_ripple={{color: colors.outlineVariant}}
                         style={[
-                          Typography.bodyMedium,
-                          {color: colors.onSurface},
+                          styles.expandedListRow,
+                          {backgroundColor: colors.surfaceContainerHigh},
                         ]}>
-                        Message
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        if (call.contactId) {
-                          onOpenContact(call.contactId);
-                        } else {
-                          onOpenNumber(call.number);
-                        }
-                      }}
-                      android_ripple={{color: colors.outlineVariant}}
-                      style={[
-                        styles.expandedAction,
-                        {backgroundColor: colors.surfaceContainerHigh},
-                      ]}>
-                      <AppIcon
-                        name="history"
-                        size={18}
-                        color={colors.onSurface}
-                      />
-                      <Text
+                        <AppIcon
+                          name="videocam"
+                          size={18}
+                          color={colors.onSurface}
+                        />
+                        <Text
+                          style={[
+                            Typography.bodyMedium,
+                            {color: colors.onSurface},
+                          ]}>
+                          Video call
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => SystemBridge.openSms(call.number)}
+                        android_ripple={{color: colors.outlineVariant}}
                         style={[
-                          Typography.bodyMedium,
-                          {color: colors.onSurface},
+                          styles.expandedListRow,
+                          {backgroundColor: colors.surfaceContainerHigh},
                         ]}>
-                        History
-                      </Text>
-                    </Pressable>
+                        <AppIcon
+                          name="message"
+                          size={18}
+                          color={colors.onSurface}
+                        />
+                        <Text
+                          style={[
+                            Typography.bodyMedium,
+                            {color: colors.onSurface},
+                          ]}>
+                          Message
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          if (call.contactId) {
+                            onOpenContact(call.contactId);
+                          } else {
+                            onOpenNumber(call.number);
+                          }
+                        }}
+                        android_ripple={{color: colors.outlineVariant}}
+                        style={[
+                          styles.expandedListRow,
+                          {backgroundColor: colors.surfaceContainerHigh},
+                        ]}>
+                        <AppIcon
+                          name="history"
+                          size={18}
+                          color={colors.onSurface}
+                        />
+                        <Text
+                          style={[
+                            Typography.bodyMedium,
+                            {color: colors.onSurface},
+                          ]}>
+                          History
+                        </Text>
+                      </Pressable>
+
+                      {(() => {
+                        const info = spamMap[call.number];
+                        const flagged =
+                          info?.classification === 'CONFIRMED_SPAM' ||
+                          info?.classification === 'SUSPECTED_SPAM';
+                        const blocked = isCallBlocked(call.number);
+                        return (
+                          <>
+                            {flagged ? (
+                              <Pressable
+                                onPress={async () => {
+                                  await SpamBridge.markAsSafe(call.number, true);
+                                  await refreshSpam(recents);
+                                  ToastAndroid.show('Marked as safe', ToastAndroid.SHORT);
+                                }}
+                                android_ripple={{color: colors.outlineVariant}}
+                                style={[
+                                  styles.expandedListRow,
+                                  {backgroundColor: colors.surfaceContainerHigh},
+                                ]}>
+                                <AppIcon name="check" size={18} color={colors.primary} />
+                                <Text style={[Typography.bodyMedium, {color: colors.primary}]}>
+                                  Mark as safe
+                                </Text>
+                              </Pressable>
+                            ) : (
+                              <Pressable
+                                onPress={() => {
+                                  setReportCategory('spam');
+                                  setReportTarget(call);
+                                }}
+                                android_ripple={{color: colors.outlineVariant}}
+                                style={[
+                                  styles.expandedListRow,
+                                  {backgroundColor: colors.surfaceContainerHigh},
+                                ]}>
+                                <AppIcon name="campaign" size={18} color={colors.error} />
+                                <Text style={[Typography.bodyMedium, {color: colors.error}]}>
+                                  Report as spam
+                                </Text>
+                              </Pressable>
+                            )}
+                            {isDefaultDialer ? (
+                              <Pressable
+                                onPress={async () => {
+                                  if (blocked) {
+                                    await BlockedBridge.unblockNumber(call.number);
+                                    ToastAndroid.show('Number unblocked', ToastAndroid.SHORT);
+                                  } else {
+                                    await BlockedBridge.blockNumber(call.number);
+                                    ToastAndroid.show('Number blocked', ToastAndroid.SHORT);
+                                  }
+                                  await refreshAll();
+                                }}
+                                android_ripple={{color: colors.outlineVariant}}
+                                style={[
+                                  styles.expandedListRow,
+                                  {backgroundColor: colors.surfaceContainerHigh},
+                                ]}>
+                                <AppIcon name="block" size={18} color={colors.error} />
+                                <Text style={[Typography.bodyMedium, {color: colors.error}]}>
+                                  {blocked ? 'Unblock number' : 'Block number'}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </>
+                        );
+                      })()}
+                    </View>
                   </View>
                 ) : null}
               </SegmentedItem>
@@ -536,6 +1042,226 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
         }}
       />
       )}
+
+      <Modal
+        visible={reportTarget !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReportTarget(null)}>
+        <Pressable
+          style={styles.menuBackdrop}
+          onPress={() => setReportTarget(null)}>
+          {reportTarget ? (
+            <Pressable
+              style={[
+                styles.recDetailSheet,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}
+              onPress={e => e.stopPropagation()}>
+              <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+                Report spam number
+              </Text>
+              <Text style={[Typography.bodyMedium, {color: colors.onSurfaceVariant}]}>
+                {reportTarget.formattedNumber || reportTarget.number}
+              </Text>
+
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+                {(['spam', 'telemarketer', 'scam', 'robocall'] as SpamCategory[]).map(
+                  cat => {
+                    const active = reportCategory === cat;
+                    return (
+                      <Pressable
+                        key={cat}
+                        onPress={() => setReportCategory(cat)}
+                        style={[
+                          styles.chip,
+                          active
+                            ? {
+                                backgroundColor: colors.secondaryContainer,
+                                borderColor: colors.secondaryContainer,
+                              }
+                            : {
+                                backgroundColor: 'transparent',
+                                borderColor: colors.outline,
+                              },
+                        ]}>
+                        <Text
+                          style={[
+                            Typography.labelLarge,
+                            {
+                              color: active
+                                ? colors.onSecondaryContainer
+                                : colors.onSurfaceVariant,
+                            },
+                          ]}>
+                          {cat}
+                        </Text>
+                      </Pressable>
+                    );
+                  },
+                )}
+              </View>
+
+              <Text style={[Typography.bodySmall, {color: colors.onSurfaceVariant}]}>
+                This marks the number as Suspected Spam on your device so future incoming calls show a warning.
+              </Text>
+
+              <View style={{flexDirection: 'row', gap: Spacing.sm}}>
+                <Pressable
+                  onPress={() => setReportTarget(null)}
+                  style={[
+                    styles.playFullBtn,
+                    {flex: 1, backgroundColor: colors.surfaceContainer},
+                  ]}>
+                  <Text
+                    style={[
+                      Typography.labelLarge,
+                      {color: colors.onSurface},
+                    ]}>
+                    Cancel
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={async () => {
+                    const num = reportTarget.number;
+                    const res = await SpamBridge.reportSpam(num, reportCategory);
+                    await refreshSpam(recents);
+                    setReportTarget(null);
+                    ToastAndroid.show(
+                      res.duplicate
+                        ? 'Already reported from this device'
+                        : 'Reported as suspected spam',
+                      ToastAndroid.SHORT,
+                    );
+                  }}
+                  style={[
+                    styles.playFullBtn,
+                    {flex: 1, backgroundColor: colors.primary},
+                  ]}>
+                  <Text
+                    style={[Typography.labelLarge, {color: colors.onPrimary}]}>
+                    Report
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={transcriptRec !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTranscriptRec(null)}>
+        <Pressable
+          style={styles.menuBackdrop}
+          onPress={() => setTranscriptRec(null)}>
+          {transcriptRec ? (
+            <Pressable
+              style={[
+                styles.recDetailSheet,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}
+              onPress={e => e.stopPropagation()}>
+              <View style={styles.recDetailHeader}>
+                <AppIcon name="notes" size={24} color={colors.primary} />
+                <View style={styles.rowCenter}>
+                  <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+                    Call Transcript
+                  </Text>
+                  <Text
+                    style={[
+                      Typography.bodySmall,
+                      {color: colors.onSurfaceVariant},
+                    ]}>
+                    {transcriptRec.name || transcriptRec.number}
+                  </Text>
+                </View>
+                <Pressable onPress={() => setTranscriptRec(null)} hitSlop={8}>
+                  <AppIcon name="close" size={22} color={colors.onSurfaceVariant} />
+                </Pressable>
+              </View>
+
+              <TextInput
+                multiline
+                value={transcriptDraft}
+                onChangeText={setTranscriptDraft}
+                placeholder="No transcript yet. Tap Dictate to use speech-to-text or type notes here..."
+                placeholderTextColor={colors.onSurfaceVariant}
+                style={[
+                  styles.transcriptBox,
+                  Typography.bodyMedium,
+                  {
+                    backgroundColor: colors.surfaceContainer,
+                    color: colors.onSurface,
+                    minHeight: 110,
+                    textAlignVertical: 'top',
+                  },
+                ]}
+              />
+
+              <View style={{flexDirection: 'row', gap: Spacing.sm}}>
+                <Pressable
+                  onPress={async () => {
+                    const spoken = await SystemBridge.startVoiceSearch();
+                    if (spoken) {
+                      setTranscriptDraft(prev =>
+                        prev ? `${prev}\n${spoken}` : spoken,
+                      );
+                    }
+                  }}
+                  style={[
+                    styles.playFullBtn,
+                    {flex: 1, backgroundColor: colors.secondaryContainer},
+                  ]}>
+                  <AppIcon
+                    name="mic"
+                    size={18}
+                    color={colors.onSecondaryContainer}
+                  />
+                  <Text
+                    style={[
+                      Typography.labelLarge,
+                      {color: colors.onSecondaryContainer},
+                    ]}>
+                    Dictate
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={async () => {
+                    const ok = await CallBridge.saveTranscript(
+                      transcriptRec.id,
+                      transcriptDraft,
+                    );
+                    if (ok) {
+                      setRecordings(await CallBridge.getRecordings());
+                      setTranscriptRec(null);
+                      ToastAndroid.show('Transcript saved', ToastAndroid.SHORT);
+                    } else {
+                      ToastAndroid.show('Unable to save transcript', ToastAndroid.SHORT);
+                    }
+                  }}
+                  style={[
+                    styles.playFullBtn,
+                    {flex: 1, backgroundColor: colors.primary},
+                  ]}>
+                  <AppIcon name="check" size={18} color={colors.onPrimary} />
+                  <Text
+                    style={[
+                      Typography.labelLarge,
+                      {color: colors.onPrimary},
+                    ]}>
+                    Save
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
 
       <Modal
         visible={selectedRecording !== null}
@@ -932,5 +1658,89 @@ const styles = StyleSheet.create({
   transcriptBox: {
     borderRadius: 18,
     padding: Spacing.lg,
+  },
+  recordedCard: {
+    borderRadius: 20,
+    padding: Spacing.md,
+    gap: 8,
+  },
+  recordedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  recordedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recordedMicBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transcriptBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  seekHit: {
+    height: 22,
+    justifyContent: 'center',
+  },
+  seekTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  seekFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  seekTimes: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  playerControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  playPillBtn: {
+    width: 84,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playerRightIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  circleActionBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expandedList: {
+    gap: 2,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  expandedListRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 12,
   },
 });

@@ -172,4 +172,29 @@ export interface CallRecordingItem {
   date: number;
   durationMs: number;
   sizeBytes: number;
+  transcript?: string;
+}
+
+export type SpamClassification = 'SAFE' | 'SUSPECTED_SPAM' | 'CONFIRMED_SPAM';
+
+export interface SpamClassificationInfo {
+  number: string;
+  e164: string;
+  classification: SpamClassification;
+  category: string;
+  reportCount: number;
+  confidenceScore: number;
+  reason: string;
+  source: string;
+  userMarkedSafe: boolean;
+}
+
+export interface SpamConfigInfo {
+  autoBlockConfirmedSpam: boolean;
+  confirmedThreshold: number;
+  suspectedThreshold: number;
+  feedUrl: string;
+  feedVersion: string;
+  lastSyncAt: number;
+  totalCount: number;
 }

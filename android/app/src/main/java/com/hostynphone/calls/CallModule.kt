@@ -154,4 +154,14 @@ class CallModule(private val reactContext: ReactApplicationContext) :
     fun stopPlayback() {
         CallRecorder.stopPlayback()
     }
+
+    @ReactMethod
+    fun saveTranscript(id: String, transcript: String, promise: Promise) {
+        promise.resolve(CallRecorder.saveTranscript(reactContext, id, transcript))
+    }
+
+    @ReactMethod
+    fun shareRecording(filePath: String, promise: Promise) {
+        promise.resolve(CallRecorder.share(reactContext, filePath))
+    }
 }

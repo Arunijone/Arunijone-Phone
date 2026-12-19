@@ -1,5 +1,6 @@
 package com.hostynphone.utils
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -23,6 +24,7 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.TelephonyManager
 import android.view.textclassifier.TextClassifier
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.*
 
 class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
@@ -147,12 +149,40 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(arr)
     }
 
-    private fun findDataRowId(target: String, mimeTypes: List<String>): Pair<Long, String>? {
-        if (target.isBlank() || mimeTypes.isEmpty()) return null
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            reactContext.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    private fun hasContactsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            reactContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun resolveActionResult(promise: Promise, status: String, message: String) {
+        promise.resolve(Arguments.createMap().apply {
+            putString("status", status)
+            putString("message", message)
+        })
+    }
+
+    private fun findDataRowId(
+        target: String,
+        mimeTypes: List<String>,
+        preferredAccountType: String? = null
+    ): Pair<Long, String>? {
+        if (target.isBlank() || mimeTypes.isEmpty() || !hasContactsPermission()) return null
         val targetDigits = target.filter { it.isDigit() }
         val tail10 = if (targetDigits.length >= 10) targetDigits.takeLast(10) else targetDigits
         val placeholders = mimeTypes.joinToString(",") { "?" }
         val selection = "${ContactsContract.Data.MIMETYPE} IN ($placeholders)"
+        var fallbackMatch: Pair<Long, String>? = null
         try {
             reactContext.contentResolver.query(
                 ContactsContract.Data.CONTENT_URI,
@@ -160,7 +190,8 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
                     ContactsContract.Data._ID,
                     ContactsContract.Data.MIMETYPE,
                     ContactsContract.Data.DATA1,
-                    ContactsContract.Data.DATA3
+                    ContactsContract.Data.DATA3,
+                    ContactsContract.RawContacts.ACCOUNT_TYPE
                 ),
                 selection,
                 mimeTypes.toTypedArray(),
@@ -171,31 +202,65 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
                     val mime = cursor.getString(1) ?: continue
                     val d1 = cursor.getString(2).orEmpty()
                     val d3 = cursor.getString(3).orEmpty()
-                    if (target.contains("@") && (d1.equals(target, true) || d3.equals(target, true))) {
-                        return id to mime
-                    }
+                    val accType = cursor.getString(4).orEmpty()
+
+                    val emailMatch = target.contains("@") &&
+                        (d1.equals(target, true) || d3.equals(target, true))
                     val rowDigits = d1.filter { it.isDigit() }
-                    if (tail10.isNotEmpty() && rowDigits.endsWith(tail10)) {
-                        return id to mime
+                    val phoneMatch = tail10.isNotEmpty() && rowDigits.endsWith(tail10)
+
+                    if (emailMatch || phoneMatch) {
+                        if (preferredAccountType == null || accType.equals(preferredAccountType, true)) {
+                            return id to mime
+                        }
+                        if (fallbackMatch == null) {
+                            fallbackMatch = id to mime
+                        }
                     }
                 }
             }
         } catch (_: Exception) {}
-        return null
+        return fallbackMatch
     }
 
     @ReactMethod
-    fun startMeetCall(packageName: String, target: String, isVideo: Boolean) {
-        val pkg = if (packageName.isNotBlank()) packageName else "com.google.android.apps.tachyon"
+    fun startMeetCall(packageName: String, target: String, isVideo: Boolean, promise: Promise) {
+        val pkg = when {
+            packageName.isNotBlank() && isPackageInstalled(packageName) -> packageName
+            isPackageInstalled("com.google.android.apps.tachyon") -> "com.google.android.apps.tachyon"
+            isPackageInstalled("com.google.android.apps.meetings") -> "com.google.android.apps.meetings"
+            else -> {
+                resolveActionResult(promise, "not_installed", "Google Meet is not installed")
+                return
+            }
+        }
+
+        if (!hasContactsPermission()) {
+            val launch = reactContext.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
+                try {
+                    reactContext.startActivity(launch)
+                    resolveActionResult(promise, "opened_app", "Contacts permission missing; opened Google Meet")
+                    return
+                } catch (_: Exception) {}
+            }
+            resolveActionResult(promise, "failed", "Unable to open Google Meet")
+            return
+        }
+
         val meetMimes = if (isVideo) {
             listOf(
                 "vnd.android.cursor.item/com.google.android.apps.tachyon.phone",
-                "vnd.android.cursor.item/com.google.android.apps.meetings.video"
+                "vnd.android.cursor.item/com.google.android.apps.meetings.video",
+                "vnd.android.cursor.item/com.google.android.apps.tachyon.video"
             )
         } else {
             listOf(
                 "vnd.android.cursor.item/com.google.android.apps.tachyon.phone",
-                "vnd.android.cursor.item/com.google.android.apps.meetings.audio"
+                "vnd.android.cursor.item/com.google.android.apps.meetings.audio",
+                "vnd.android.cursor.item/com.google.android.apps.tachyon.audio"
             )
         }
         val row = findDataRowId(target, meetMimes)
@@ -207,45 +272,83 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
                 putExtra("com.google.android.apps.tachyon.extra.IS_AUDIO_ONLY", !isVideo)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            if (intent.resolveActivity(reactContext.packageManager) != null) {
+                try {
+                    reactContext.startActivity(intent)
+                    resolveActionResult(promise, "direct_call", "")
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+
+        val callUri = if (target.contains("@")) {
+            Uri.parse("mailto:${Uri.encode(target)}")
+        } else if (target.isNotBlank()) {
+            Uri.parse("tel:${Uri.encode(target)}")
+        } else null
+
+        if (callUri != null) {
+            val callIntent = Intent("com.google.android.apps.tachyon.action.CALL", callUri).apply {
+                setPackage(pkg)
+                putExtra("com.google.android.apps.tachyon.extra.IS_AUDIO_ONLY", !isVideo)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (callIntent.resolveActivity(reactContext.packageManager) != null) {
+                try {
+                    reactContext.startActivity(callIntent)
+                    resolveActionResult(promise, "direct_call", "")
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+
+        val launch = reactContext.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (launch != null) {
             try {
-                reactContext.startActivity(intent)
+                reactContext.startActivity(launch)
+                resolveActionResult(
+                    promise,
+                    "opened_app",
+                    "Direct Meet calling unavailable for this contact; opened Google Meet"
+                )
                 return
             } catch (_: Exception) {}
         }
-
-        val uri = if (target.contains("@")) {
-            Uri.parse("mailto:${Uri.encode(target)}")
-        } else {
-            Uri.parse("tel:${Uri.encode(target)}")
-        }
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage(pkg)
-            putExtra("com.google.android.apps.tachyon.extra.IS_AUDIO_ONLY", !isVideo)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            reactContext.startActivity(intent)
-        } catch (_: Exception) {
-            val launch = reactContext.packageManager.getLaunchIntentForPackage(pkg)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (launch != null) try { reactContext.startActivity(launch) } catch (_: Exception) {}
-        }
+        resolveActionResult(promise, "failed", "Unable to open Google Meet")
     }
 
     @ReactMethod
-    fun openWhatsAppAction(packageName: String, number: String, action: String) {
-        val pkg = if (packageName.isNotBlank()) packageName else "com.whatsapp.w4b"
-        val digitsOnly = number.filter { it.isDigit() }
-        if (action == "video" || action == "voice") {
-            val isBiz = pkg == "com.whatsapp.w4b"
-            val mime = when {
-                isBiz && action == "video" -> "vnd.android.cursor.item/vnd.com.whatsapp.w4b.video.call"
-                isBiz && action == "voice" -> "vnd.android.cursor.item/vnd.com.whatsapp.w4b.voip.call"
-                !isBiz && action == "video" -> "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
-                else -> "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+    fun openWhatsAppAction(packageName: String, number: String, action: String, promise: Promise) {
+        val pkg = when {
+            packageName.isNotBlank() && isPackageInstalled(packageName) -> packageName
+            isPackageInstalled("com.whatsapp.w4b") -> "com.whatsapp.w4b"
+            isPackageInstalled("com.whatsapp") -> "com.whatsapp"
+            else -> {
+                resolveActionResult(promise, "not_installed", "WhatsApp is not installed")
+                return
             }
-            val row = findDataRowId(number, listOf(mime))
+        }
+        val digitsOnly = number.filter { it.isDigit() }
+        if (digitsOnly.isEmpty()) {
+            resolveActionResult(promise, "failed", "No valid phone number for this contact")
+            return
+        }
+
+        if ((action == "video" || action == "voice") && hasContactsPermission()) {
+            val mimes = if (action == "video") {
+                listOf(
+                    "vnd.android.cursor.item/vnd.com.whatsapp.w4b.video.call",
+                    "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
+                )
+            } else {
+                listOf(
+                    "vnd.android.cursor.item/vnd.com.whatsapp.w4b.voip.call",
+                    "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+                )
+            }
+            val row = findDataRowId(number, mimes, preferredAccountType = pkg)
             if (row != null) {
                 val (dataId, foundMime) = row
                 val callIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -256,13 +359,38 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
                     setPackage(pkg)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
+                if (callIntent.resolveActivity(reactContext.packageManager) != null) {
+                    try {
+                        reactContext.startActivity(callIntent)
+                        resolveActionResult(promise, "direct_call", "")
+                        return
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        val chatIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digitsOnly")).apply {
+            setPackage(pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            reactContext.startActivity(chatIntent)
+            val status = if (action == "message") "opened_chat" else "fallback_chat"
+            val msg = if (action == "message") "" else "Direct WhatsApp call unavailable; opened chat"
+            resolveActionResult(promise, status, msg)
+        } catch (_: Exception) {
+            val launch = reactContext.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
                 try {
-                    reactContext.startActivity(callIntent)
+                    reactContext.startActivity(launch)
+                    resolveActionResult(promise, "opened_app", "Opened WhatsApp")
                     return
                 } catch (_: Exception) {}
             }
+            resolveActionResult(promise, "failed", "Unable to open WhatsApp")
         }
-        openMessagingApp(pkg, number)
     }
 
     @ReactMethod

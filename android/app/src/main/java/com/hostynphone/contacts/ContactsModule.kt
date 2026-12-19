@@ -474,15 +474,33 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
             val ops = ArrayList<ContentProviderOperation>()
 
             var rawContactId: Long? = null
+            val writableRawIds = ArrayList<Long>()
             if (existingId != null) {
                 cr.query(
                     ContactsContract.RawContacts.CONTENT_URI,
-                    arrayOf(ContactsContract.RawContacts._ID),
+                    arrayOf(
+                        ContactsContract.RawContacts._ID,
+                        ContactsContract.RawContacts.ACCOUNT_TYPE
+                    ),
                     "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
                     arrayOf(existingId),
                     null
                 )?.use { c ->
-                    if (c.moveToFirst()) rawContactId = c.getLong(0)
+                    var firstId: Long? = null
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val accType = c.getString(1).orEmpty()
+                        if (firstId == null) firstId = id
+                        val isThirdPartyReadOnly = accType.startsWith("com.whatsapp") ||
+                            accType.startsWith("org.telegram") ||
+                            accType.startsWith("com.google.android.apps.tachyon") ||
+                            accType.startsWith("org.thoughtcrime")
+                        if (!isThirdPartyReadOnly) {
+                            writableRawIds.add(id)
+                            if (rawContactId == null) rawContactId = id
+                        }
+                    }
+                    if (rawContactId == null) rawContactId = firstId
                 }
             }
 
@@ -490,16 +508,28 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
                 data.getString("photoBase64").orEmpty().isNotEmpty()
 
             if (rawContactId != null) {
-                val sel = if (hasNewPhoto) {
-                    "${ContactsContract.Data.RAW_CONTACT_ID} = ?"
-                } else {
-                    "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} != '${Photo.CONTENT_ITEM_TYPE}'"
-                }
-                ops.add(
-                    ContentProviderOperation.newDelete(ContactsContract.Data.CONTENT_URI)
-                        .withSelection(sel, arrayOf(rawContactId.toString()))
-                        .build()
+                val editableMimes = mutableListOf(
+                    StructuredName.CONTENT_ITEM_TYPE,
+                    Nickname.CONTENT_ITEM_TYPE,
+                    Organization.CONTENT_ITEM_TYPE,
+                    Note.CONTENT_ITEM_TYPE,
+                    Phone.CONTENT_ITEM_TYPE,
+                    Email.CONTENT_ITEM_TYPE,
+                    StructuredPostal.CONTENT_ITEM_TYPE,
+                    Website.CONTENT_ITEM_TYPE
                 )
+                if (hasNewPhoto) editableMimes.add(Photo.CONTENT_ITEM_TYPE)
+                val placeholders = editableMimes.joinToString(",") { "?" }
+                val idsToClean = if (writableRawIds.isNotEmpty()) writableRawIds else listOf(rawContactId!!)
+                for (rid in idsToClean) {
+                    val sel = "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} IN ($placeholders)"
+                    val args = arrayOf(rid.toString(), *editableMimes.toTypedArray())
+                    ops.add(
+                        ContentProviderOperation.newDelete(ContactsContract.Data.CONTENT_URI)
+                            .withSelection(sel, args)
+                            .build()
+                    )
+                }
             } else {
                 val accName = if (data.hasKey("accountName") && !data.isNull("accountName")) data.getString("accountName") else null
                 val accType = if (data.hasKey("accountType") && !data.isNull("accountType")) data.getString("accountType") else null
@@ -535,10 +565,12 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
 
             val given = data.getString("givenName").orEmpty()
             val family = data.getString("familyName").orEmpty()
+            val fullDisplay = listOf(given, family).filter { it.isNotBlank() }.joinToString(" ")
             if (given.isNotEmpty() || family.isNotEmpty()) {
                 ops.add(
                     addDataOp()
                         .withValue(ContactsContract.Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+                        .withValue(StructuredName.DISPLAY_NAME, fullDisplay)
                         .withValue(StructuredName.GIVEN_NAME, given)
                         .withValue(StructuredName.FAMILY_NAME, family)
                         .build()

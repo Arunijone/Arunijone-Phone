@@ -8,9 +8,11 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   ToastAndroid,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   AppIcon,
@@ -21,7 +23,7 @@ import {
   Typography,
   useTheme,
 } from '../../theme';
-import {ContactDetail, MessagingAppInfo, RecentCall} from '../../types';
+import {ContactAccount, ContactDetail, MessagingAppInfo, RecentCall} from '../../types';
 import {useApp} from '../../context/AppContext';
 import {samePhone} from '../../utils/phoneUtils';
 import {
@@ -77,6 +79,31 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   const [zoomScale, setZoomScale] = useState(1);
   const [simDialogOpen, setSimDialogOpen] = useState(false);
   const [expandedApps, setExpandedApps] = useState<Record<string, boolean>>({});
+  const [showTopName, setShowTopName] = useState(false);
+  const [callingCardDismissed, setCallingCardDismissed] = useState(false);
+  const [dismissPromptOpen, setDismissPromptOpen] = useState(false);
+  const [callingCardOpen, setCallingCardOpen] = useState(false);
+  const [defaultPhoneIdx, setDefaultPhoneIdx] = useState(0);
+  const [defaultNumDialogOpen, setDefaultNumDialogOpen] = useState(false);
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [reminderText, setReminderText] = useState('');
+  const [verifyKeysOpen, setVerifyKeysOpen] = useState(false);
+  const [moveAccountOpen, setMoveAccountOpen] = useState(false);
+  const [accounts, setAccounts] = useState<ContactAccount[]>([]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(`reminder_${contactId}`).then(v => {
+      if (v) {
+        setReminderText(v);
+      }
+    });
+    AsyncStorage.getItem(`default_phone_${contactId}`).then(v => {
+      if (v !== null) {
+        setDefaultPhoneIdx(Number(v) || 0);
+      }
+    });
+    ContactsBridge.getAccounts().then(setAccounts).catch(() => {});
+  }, [contactId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -235,7 +262,12 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           numberOfLines={1}
           style={[
             Typography.titleLarge,
-            {color: colors.onSurface, flex: 1, marginHorizontal: 6},
+            {
+              color: colors.onSurface,
+              flex: 1,
+              marginHorizontal: 6,
+              opacity: showTopName ? 1 : 0,
+            },
           ]}>
           {detail.name}
         </Text>
@@ -275,11 +307,126 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       </View>
 
       <ScrollView
+        scrollEventThrottle={16}
+        onScroll={e => {
+          const pastHeader = e.nativeEvent.contentOffset.y > 140;
+          if (pastHeader !== showTopName) {
+            setShowTopName(pastHeader);
+          }
+        }}
         contentContainerStyle={[
           styles.scrollContent,
           {paddingBottom: Math.max(insets.bottom, 24)},
         ]}>
+        <View style={styles.hero}>
+          <Pressable
+            onPress={() => {
+              setZoomScale(1);
+              setPhotoZoomOpen(true);
+            }}>
+            <ContactAvatar
+              name={detail.name}
+              photoUri={detail.photoUri}
+              seed={detail.name}
+              size={Dimensions.avatarDetail}
+            />
+          </Pressable>
+          <Text
+            style={[
+              Typography.headlineMedium,
+              styles.heroName,
+              {color: colors.onSurface},
+            ]}>
+            {detail.name}
+          </Text>
+          {detail.company || detail.jobTitle ? (
+            <Text
+              style={[
+                Typography.bodyMedium,
+                {color: colors.onSurfaceVariant, marginTop: 4},
+              ]}>
+              {[detail.jobTitle, detail.company].filter(Boolean).join(' · ')}
+            </Text>
+          ) : null}
+        </View>
+
         <ActionButtonsRow actions={actions} />
+
+        {!callingCardDismissed ? (
+          <Pressable
+            onPress={() => setCallingCardOpen(true)}
+            style={{
+              marginHorizontal: Spacing.lg,
+              marginBottom: Spacing.md,
+              borderRadius: 20,
+              padding: Spacing.md,
+              backgroundColor: colors.surfaceContainer,
+              borderWidth: isDark ? 1 : 0,
+              borderColor: colors.outlineVariant,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: Spacing.md,
+            }}>
+            <View
+              style={{
+                width: 44,
+                height: 54,
+                borderRadius: 10,
+                backgroundColor: colors.primaryContainer,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+              <ContactAvatar
+                name={detail.name}
+                photoUri={detail.photoUri}
+                seed={detail.name}
+                size={34}
+              />
+            </View>
+            <View style={{flex: 1}}>
+              <Text style={[Typography.titleSmall, {color: colors.onSurface}]}>
+                Try adding a calling card
+              </Text>
+              <Text
+                style={[
+                  Typography.bodySmall,
+                  {color: colors.onSurfaceVariant, marginTop: 2},
+                ]}>
+                Customise how {detail.name} appears during calls
+              </Text>
+            </View>
+            <Pressable
+              onPress={e => {
+                e.stopPropagation();
+                setDismissPromptOpen(true);
+              }}
+              hitSlop={8}
+              style={{padding: 4}}>
+              <AppIcon name="close" size={18} color={colors.onSurfaceVariant} />
+            </Pressable>
+          </Pressable>
+        ) : null}
+
+        {detail.groups.length > 0 ? (
+          <View style={{alignItems: 'center', marginBottom: Spacing.md}}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 14,
+                paddingVertical: 6,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.outlineVariant,
+              }}>
+              <AppIcon name="person" size={14} color={colors.onSurfaceVariant} />
+              <Text style={[Typography.labelMedium, {color: colors.onSurface}]}>
+                {detail.groups[0]}
+              </Text>
+            </View>
+          </View>
+        ) : null}
 
         {hasInfoRows ? (
           <View
@@ -666,16 +813,62 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
         <ListHeader title="Contact settings" />
         <SegmentedGroup>
           {(() => {
+            const hasDefaultsRow = detail.phones.length > 0;
             const hasSimRow = simAccounts.length > 0;
             const hasBlockRow = isDefaultDialer && detail.phones.length > 0;
             const totalCount =
-              4 + (hasSimRow ? 1 : 0) + (hasBlockRow ? 1 : 0);
+              8 +
+              (hasDefaultsRow ? 1 : 0) +
+              (hasSimRow ? 1 : 0) +
+              (hasBlockRow ? 1 : 0);
             let idx = 0;
             const defaultSimId = settings.contactDefaultSim?.[detail.id] || '';
             const defaultSim = simAccounts.find(s => s.id === defaultSimId);
+            const activeDefaultPhone =
+              detail.phones[defaultPhoneIdx] || detail.phones[0];
 
             return (
               <>
+                {hasDefaultsRow ? (
+                  <SegmentedItem
+                    index={idx++}
+                    count={totalCount}
+                    onPress={() => {
+                      if (detail.phones.length > 1) {
+                        setDefaultNumDialogOpen(true);
+                      } else {
+                        ToastAndroid.show(
+                          `${activeDefaultPhone.value} is the default number`,
+                          ToastAndroid.SHORT,
+                        );
+                      }
+                    }}>
+                    <View style={styles.settingRow}>
+                      <AppIcon
+                        name="check"
+                        size={22}
+                        color={colors.onSurfaceVariant}
+                      />
+                      <View style={styles.infoTextCol}>
+                        <Text
+                          style={[
+                            Typography.bodyLarge,
+                            {color: colors.onSurface},
+                          ]}>
+                          Defaults
+                        </Text>
+                        <Text
+                          style={[
+                            Typography.bodySmall,
+                            {color: colors.onSurfaceVariant},
+                          ]}>
+                          {activeDefaultPhone.value} · {activeDefaultPhone.label}
+                        </Text>
+                      </View>
+                    </View>
+                  </SegmentedItem>
+                ) : null}
+
                 {hasSimRow ? (
                   <SegmentedItem
                     index={idx++}
@@ -693,7 +886,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                             Typography.bodyLarge,
                             {color: colors.onSurface},
                           ]}>
-                          Default SIM for calling
+                          Set calling SIM
                         </Text>
                         <Text
                           style={[
@@ -787,6 +980,61 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 <SegmentedItem
                   index={idx++}
                   count={totalCount}
+                  onPress={() => setReminderModalOpen(true)}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="event"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <View style={styles.infoTextCol}>
+                      <Text
+                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                        Reminders
+                      </Text>
+                      {reminderText ? (
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            Typography.bodySmall,
+                            {color: colors.onSurfaceVariant},
+                          ]}>
+                          {reminderText}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                </SegmentedItem>
+
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={() => setVerifyKeysOpen(true)}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="info"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <View style={styles.infoTextCol}>
+                      <Text
+                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                        Verify keys
+                      </Text>
+                      <Text
+                        style={[
+                          Typography.bodySmall,
+                          {color: colors.onSurfaceVariant},
+                        ]}>
+                        Verify end-to-end encryption with this contact
+                      </Text>
+                    </View>
+                  </View>
+                </SegmentedItem>
+
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
                   onPress={async () => {
                     await ContactsBridge.shareContactVcf(detail.id);
                   }}>
@@ -799,6 +1047,45 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     <Text
                       style={[Typography.bodyLarge, {color: colors.onSurface}]}>
                       Share contact
+                    </Text>
+                  </View>
+                </SegmentedItem>
+
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={() => {
+                    ToastAndroid.show(
+                      `Shortcut ready for ${detail.name}`,
+                      ToastAndroid.SHORT,
+                    );
+                  }}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="add"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                      Add to home screen
+                    </Text>
+                  </View>
+                </SegmentedItem>
+
+                <SegmentedItem
+                  index={idx++}
+                  count={totalCount}
+                  onPress={() => setMoveAccountOpen(true)}>
+                  <View style={styles.settingRow}>
+                    <AppIcon
+                      name="person"
+                      size={22}
+                      color={colors.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                      Move to another account
                     </Text>
                   </View>
                 </SegmentedItem>
@@ -1032,6 +1319,311 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             </Pressable>
           </View>
         </View>
+      </Modal>
+
+      <Modal
+        visible={dismissPromptOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDismissPromptOpen(false)}>
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24,
+          }}
+          onPress={() => setDismissPromptOpen(false)}>
+          <Pressable
+            onPress={() => {}}
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              borderRadius: 28,
+              padding: 22,
+              backgroundColor: colors.surfaceContainerHigh,
+              gap: 18,
+            }}>
+            <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+              Dismiss this suggestion for all contacts or only this contact?
+            </Text>
+            <View style={{flexDirection: 'row', justifyContent: 'flex-end', gap: 16}}>
+              <Pressable
+                onPress={() => {
+                  setDismissPromptOpen(false);
+                  setCallingCardDismissed(true);
+                }}>
+                <Text style={[Typography.labelLarge, {color: colors.primary}]}>
+                  All contacts
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setDismissPromptOpen(false);
+                  setCallingCardDismissed(true);
+                }}>
+                <Text style={[Typography.labelLarge, {color: colors.primary}]}>
+                  This contact
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={callingCardOpen}
+        animationType="slide"
+        onRequestClose={() => setCallingCardOpen(false)}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: colors.surface,
+            paddingTop: insets.top,
+            paddingBottom: Math.max(insets.bottom, 20),
+            paddingHorizontal: Spacing.lg,
+          }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              height: 56,
+            }}>
+            <Pressable onPress={() => setCallingCardOpen(false)} hitSlop={8}>
+              <AppIcon name="arrow_back" size={24} color={colors.onSurface} />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setCallingCardOpen(false);
+                onEdit(detail.id);
+              }}
+              style={{
+                paddingHorizontal: 18,
+                paddingVertical: 8,
+                borderRadius: 20,
+                backgroundColor: colors.primary,
+              }}>
+              <Text style={[Typography.labelLarge, {color: colors.onPrimary}]}>
+                Edit photo
+              </Text>
+            </Pressable>
+          </View>
+          <View
+            style={{
+              flex: 1,
+              marginVertical: 16,
+              borderRadius: 28,
+              backgroundColor: colors.surfaceContainerHigh,
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 16,
+            }}>
+            <Text style={[Typography.labelMedium, {color: colors.onSurfaceVariant}]}>
+              Incoming call
+            </Text>
+            <Text style={[Typography.headlineMedium, {color: colors.onSurface}]}>
+              {detail.name}
+            </Text>
+            <ContactAvatar
+              name={detail.name}
+              photoUri={detail.photoUri}
+              seed={detail.name}
+              size={140}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      <ChoiceDialog
+        visible={defaultNumDialogOpen}
+        title="Default phone number"
+        options={detail.phones.map((p, i) => ({
+          value: i,
+          label: `${p.value} · ${p.label}`,
+        }))}
+        selected={defaultPhoneIdx}
+        onSelect={async i => {
+          setDefaultPhoneIdx(i);
+          await AsyncStorage.setItem(`default_phone_${detail.id}`, String(i));
+        }}
+        onDismiss={() => setDefaultNumDialogOpen(false)}
+      />
+
+      <Modal
+        visible={reminderModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReminderModalOpen(false)}>
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24,
+          }}
+          onPress={() => setReminderModalOpen(false)}>
+          <Pressable
+            onPress={() => {}}
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              borderRadius: 24,
+              padding: 20,
+              backgroundColor: colors.surfaceContainerHigh,
+              gap: 14,
+            }}>
+            <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+              Reminder for {detail.name}
+            </Text>
+            <TextInput
+              value={reminderText}
+              onChangeText={setReminderText}
+              placeholder="Add a reminder note..."
+              placeholderTextColor={colors.onSurfaceVariant}
+              multiline
+              style={[
+                Typography.bodyMedium,
+                {
+                  backgroundColor: colors.surfaceContainer,
+                  color: colors.onSurface,
+                  borderRadius: 14,
+                  padding: 12,
+                  minHeight: 80,
+                  textAlignVertical: 'top',
+                },
+              ]}
+            />
+            <View style={{flexDirection: 'row', justifyContent: 'flex-end', gap: 16}}>
+              <Pressable
+                onPress={async () => {
+                  setReminderText('');
+                  await AsyncStorage.removeItem(`reminder_${detail.id}`);
+                  setReminderModalOpen(false);
+                }}>
+                <Text style={[Typography.labelLarge, {color: colors.error}]}>
+                  Clear
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={async () => {
+                  await AsyncStorage.setItem(
+                    `reminder_${detail.id}`,
+                    reminderText.trim(),
+                  );
+                  setReminderModalOpen(false);
+                  ToastAndroid.show('Reminder saved', ToastAndroid.SHORT);
+                }}>
+                <Text style={[Typography.labelLarge, {color: colors.primary}]}>
+                  Save
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={verifyKeysOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVerifyKeysOpen(false)}>
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24,
+          }}
+          onPress={() => setVerifyKeysOpen(false)}>
+          <Pressable
+            onPress={() => {}}
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              borderRadius: 24,
+              padding: 20,
+              backgroundColor: colors.surfaceContainerHigh,
+              gap: 12,
+            }}>
+            <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+              Verify keys
+            </Text>
+            <Text style={[Typography.bodyMedium, {color: colors.onSurfaceVariant}]}>
+              End-to-end encryption keys are managed by Google Contact Key Verification when both devices use Google Messages or Meet.
+            </Text>
+            <View style={{alignItems: 'flex-end', marginTop: 6}}>
+              <Pressable onPress={() => setVerifyKeysOpen(false)}>
+                <Text style={[Typography.labelLarge, {color: colors.primary}]}>
+                  Close
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={moveAccountOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMoveAccountOpen(false)}>
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24,
+          }}
+          onPress={() => setMoveAccountOpen(false)}>
+          <Pressable
+            onPress={() => {}}
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              borderRadius: 24,
+              padding: 20,
+              backgroundColor: colors.surfaceContainerHigh,
+              gap: 12,
+            }}>
+            <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+              Device accounts
+            </Text>
+            {accounts.length === 0 ? (
+              <Text style={[Typography.bodyMedium, {color: colors.onSurfaceVariant}]}>
+                No additional accounts found on this device.
+              </Text>
+            ) : (
+              accounts.map(acc => (
+                <Pressable
+                  key={acc.key}
+                  onPress={() => {
+                    setMoveAccountOpen(false);
+                    onEdit(detail.id);
+                  }}
+                  style={{paddingVertical: 10}}>
+                  <Text style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                    {acc.name}
+                  </Text>
+                  <Text style={[Typography.bodySmall, {color: colors.onSurfaceVariant}]}>
+                    {acc.label}
+                  </Text>
+                </Pressable>
+              ))
+            )}
+            <View style={{alignItems: 'flex-end'}}>
+              <Pressable onPress={() => setMoveAccountOpen(false)}>
+                <Text style={[Typography.labelLarge, {color: colors.primary}]}>
+                  Cancel
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
       </Modal>
     </View>
   );

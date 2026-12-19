@@ -1,5 +1,5 @@
 import React from 'react';
-import Svg, {Path, Circle} from 'react-native-svg';
+import Svg, {Path, Circle, Rect, Defs, LinearGradient, Stop} from 'react-native-svg';
 
 export type IconName =
   | 'search'
@@ -120,15 +120,26 @@ export const BrandLogo: React.FC<{id: string; size?: number}> = ({
       </Svg>
     );
   }
-  if (id === 'whatsapp_biz') {
+  if (id === 'whatsapp_biz' || id.startsWith('whatsapp')) {
     return (
-      <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Svg width={size} height={size} viewBox="0 0 740 740">
+        <Defs>
+          <LinearGradient id="waGreen" x1="0" y1="0" x2="0.85" y2="1">
+            <Stop offset="0" stopColor="#4FF078" />
+            <Stop offset="1" stopColor="#12C84A" />
+          </LinearGradient>
+        </Defs>
+        <Circle cx={370} cy={370} r={335} fill="url(#waGreen)" />
         <Path
-          d="M12 2.5A9.5 9.5 0 0 0 3.7 16.7L2.5 21.5l4.9-1.2A9.5 9.5 0 1 0 12 2.5z"
-          fill="#25D366"
+          d="M370 166c-113 0-204 88-204 198 0 42 13 81 36 113l-25 99 103-27c28 15 59 23 91 23 113 0 204-89 204-199S483 166 370 166Z"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth={34}
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
         <Path
-          d="M9.2 7.5h3.5c1.5 0 2.5.8 2.5 2.1 0 .9-.5 1.6-1.3 1.9 1 .3 1.6 1.1 1.6 2.2 0 1.5-1.1 2.4-2.8 2.4H9.2V7.5zm1.7 3.5h1.6c.7 0 1.1-.4 1.1-1s-.4-1-1.1-1h-1.6v2zm0 3.6h1.7c.8 0 1.3-.4 1.3-1.1s-.5-1.1-1.3-1.1h-1.7v2.2z"
+          d="M294 276c-12 4-23 18-25 34-3 25 14 63 46 101 34 41 77 70 110 78 18 4 34-1 44-14l20-27c5-7 3-17-5-21l-48-25c-7-4-15-2-20 4l-20 24c-23-9-56-35-76-62l20-23c5-6 6-14 2-21l-25-47c-4-8-14-11-23-8Z"
           fill="#FFFFFF"
         />
       </Svg>

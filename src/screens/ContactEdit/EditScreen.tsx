@@ -108,10 +108,22 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           setJobTitle(d.jobTitle || '');
           setNotes(d.notes || '');
           setPhotoUri(d.photoUri);
-          const loadedPhones =
+          const rawLoaded =
             d.phones.length > 0
               ? d.phones
               : [{value: '', type: 2, label: 'Mobile'}];
+          const seenNums = new Set<string>();
+          const loadedPhones = rawLoaded.filter(p => {
+            const digits = p.value.replace(/\D/g, '');
+            const key = digits.length >= 10 ? digits.slice(-10) : digits || p.value;
+            if (key && seenNums.has(key)) {
+              return false;
+            }
+            if (key) {
+              seenNums.add(key);
+            }
+            return true;
+          });
           setPhones(loadedPhones);
           setPhoneCountries(
             loadedPhones.map(p => detectCountryFromNumber(p.value)),

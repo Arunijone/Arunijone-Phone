@@ -657,19 +657,38 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
                       );
                     }
                   }}
-                  style={styles.moreRow}>
-                  <AppIcon
-                    name={recording ? 'stop' : 'record'}
-                    size={22}
-                    color={recording ? colors.callRed : colors.onSurface}
-                  />
-                  <Text
-                    style={[
-                      Typography.bodyLarge,
-                      {color: recording ? colors.callRed : colors.onSurface},
-                    ]}>
-                    {recording ? 'Stop recording' : 'Record'}
-                  </Text>
+                  style={[styles.moreRow, {justifyContent: 'space-between'}]}>
+                  <View style={{flexDirection: 'row', alignItems: 'center', gap: Spacing.md}}>
+                    <AppIcon
+                      name="record"
+                      size={22}
+                      color={recording ? colors.primary : colors.onSurface}
+                    />
+                    <Text
+                      style={[
+                        Typography.bodyLarge,
+                        {color: colors.onSurface},
+                      ]}>
+                      Record
+                    </Text>
+                  </View>
+                  {recording ? (
+                    <View
+                      style={{
+                        backgroundColor: colors.primary,
+                        paddingHorizontal: 16,
+                        paddingVertical: 6,
+                        borderRadius: 18,
+                      }}>
+                      <Text
+                        style={[
+                          Typography.labelMedium,
+                          {color: colors.onPrimary},
+                        ]}>
+                        Stop
+                      </Text>
+                    </View>
+                  ) : null}
                 </Pressable>
                 {primary.canMerge ? (
                   <Pressable

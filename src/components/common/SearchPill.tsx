@@ -24,7 +24,7 @@ export const SearchPill: React.FC<SearchPillProps> = ({
       style={[
         styles.container,
         {
-          backgroundColor: colors.surfaceContainerHigh,
+          backgroundColor: colors.surfaceContainer,
         },
       ]}>
       <Pressable
