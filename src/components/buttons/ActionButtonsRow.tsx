@@ -16,7 +16,7 @@ export const ActionButtonsRow: React.FC<{actions: QuickAction[]}> = ({
   const {colors} = useTheme();
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, actions.length > 4 && styles.rowCompact]}>
       {actions.map(act => (
         <View key={act.key} style={styles.item}>
           <View
@@ -46,7 +46,7 @@ export const ActionButtonsRow: React.FC<{actions: QuickAction[]}> = ({
             </Pressable>
           </View>
           <Text
-            numberOfLines={1}
+            numberOfLines={2}
             style={[
               Typography.labelMedium,
               styles.label,
@@ -72,15 +72,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     marginVertical: Spacing.lg,
   },
+  rowCompact: {
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+  },
   item: {
     alignItems: 'center',
     flex: 1,
     maxWidth: 82,
   },
   tileWrapper: {
-    width: '100%',
-    height: 48,
-    borderRadius: 24,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     overflow: 'hidden',
   },
   tilePressable: {

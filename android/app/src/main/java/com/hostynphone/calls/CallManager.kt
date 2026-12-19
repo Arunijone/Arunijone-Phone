@@ -49,6 +49,9 @@ object CallManager {
     fun onCallRemoved(call: Call) {
         calls.remove(call)
         callIds.remove(call)
+        if (calls.isEmpty() && CallRecorder.isRecording) {
+            reactContext?.let { CallRecorder.stop(it) }
+        }
         emitCalls()
     }
 

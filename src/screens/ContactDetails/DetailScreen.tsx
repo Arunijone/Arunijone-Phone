@@ -54,7 +54,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   onBack,
   onEdit,
 }) => {
-  const {colors} = useTheme();
+  const {colors, isDark} = useTheme();
   const insets = useSafeAreaInsets();
   const {
     settings,
@@ -76,6 +76,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   const [photoZoomOpen, setPhotoZoomOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
   const [simDialogOpen, setSimDialogOpen] = useState(false);
+  const [expandedApps, setExpandedApps] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,9 +85,36 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       SystemBridge.getInstalledMessagingApps(),
     ]);
     setDetail(data);
-    setMessagingApps(
-      apps.filter(a => !settings.hiddenMessagingApps.includes(a.id)),
+    const filteredApps = apps.filter(
+      a => !settings.hiddenMessagingApps.includes(a.id),
     );
+    const ordered: MessagingAppInfo[] = [];
+    const mapsItem = filteredApps.find(a => a.id === 'maps');
+    const meetItem = filteredApps.find(a => a.id === 'meet');
+    const bizItem = filteredApps.find(a => a.id === 'whatsapp_biz');
+    const waItem = filteredApps.find(a => a.id === 'whatsapp');
+    if (mapsItem) {
+      ordered.push(mapsItem);
+    }
+    if (meetItem) {
+      ordered.push(meetItem);
+    }
+    if (bizItem) {
+      ordered.push(bizItem);
+    }
+    ordered.push({
+      id: 'arunijone_chat',
+      packageName: bizItem?.packageName || waItem?.packageName || 'com.whatsapp',
+      label: 'Arunijone Chat',
+      installed: true,
+    });
+    for (const a of filteredApps) {
+      if (a.id !== 'maps' && a.id !== 'meet' && a.id !== 'whatsapp_biz') {
+        ordered.push(a);
+      }
+    }
+    setMessagingApps(ordered);
+    setExpandedApps({});
     setLoading(false);
     if (data && data.phones.length > 0) {
       const hist = await CallLogBridge.getHistoryForNumbers(
@@ -136,6 +164,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       blockedNumbers.some(b => samePhone(b.number, p.value)),
     );
 
+  const mapsApp = messagingApps.find(a => a.id === 'maps');
   const actions: QuickAction[] = [
     {
       key: 'call',
@@ -165,6 +194,17 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       disabled: !primaryEmail,
       onPress: () => primaryEmail && SystemBridge.openEmail(primaryEmail),
     },
+    ...(mapsApp
+      ? [
+          {
+            key: 'location',
+            icon: 'location_on' as IconName,
+            label: 'Share location',
+            onPress: () =>
+              SystemBridge.openMessagingApp(mapsApp.packageName, primaryPhone),
+          },
+        ]
+      : []),
   ];
 
   const hasInfoRows =
@@ -191,6 +231,14 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           style={styles.iconBtn}>
           <AppIcon name="arrow_back" size={24} color={colors.onSurface} />
         </Pressable>
+        <Text
+          numberOfLines={1}
+          style={[
+            Typography.titleLarge,
+            {color: colors.onSurface, flex: 1, marginHorizontal: 6},
+          ]}>
+          {detail.name}
+        </Text>
         <View style={styles.topRight}>
           <Pressable
             onPress={async () => {
@@ -231,45 +279,17 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           styles.scrollContent,
           {paddingBottom: Math.max(insets.bottom, 24)},
         ]}>
-        <View style={styles.hero}>
-          <Pressable
-            onPress={() => {
-              setZoomScale(1);
-              setPhotoZoomOpen(true);
-            }}>
-            <ContactAvatar
-              name={detail.name}
-              photoUri={detail.photoUri}
-              seed={detail.name}
-              size={Dimensions.avatarDetail}
-            />
-          </Pressable>
-          <Text
-            style={[
-              Typography.headlineMedium,
-              styles.heroName,
-              {color: colors.onSurface},
-            ]}>
-            {detail.name}
-          </Text>
-          {detail.company || detail.jobTitle ? (
-            <Text
-              style={[
-                Typography.bodyMedium,
-                {color: colors.onSurfaceVariant, marginTop: 4},
-              ]}>
-              {[detail.jobTitle, detail.company].filter(Boolean).join(' · ')}
-            </Text>
-          ) : null}
-        </View>
-
         <ActionButtonsRow actions={actions} />
 
         {hasInfoRows ? (
           <View
             style={[
               styles.infoCard,
-              {backgroundColor: colors.surfaceContainerLow},
+              {
+                backgroundColor: colors.surfaceContainer,
+                borderWidth: isDark ? 1 : 0,
+                borderColor: colors.outlineVariant,
+              },
             ]}>
             <Text
               style={[
@@ -356,37 +376,291 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
         <CallHistoryCard history={history} />
 
-        {messagingApps.length > 0 && primaryPhone ? (
-          <>
-            <ListHeader title="Connected apps" />
-            <SegmentedGroup>
-              {messagingApps.map((app, idx) => (
-                <SegmentedItem
+        {messagingApps.length > 0 && (primaryPhone || mapsApp) ? (
+          <View style={styles.connectedWrap}>
+            <View
+              style={[
+                styles.connectedHeader,
+                {
+                  backgroundColor: colors.surfaceContainerHigh,
+                  borderWidth: isDark ? 1 : 0,
+                  borderColor: colors.outlineVariant,
+                },
+              ]}>
+              <Text style={[Typography.titleSmall, {color: colors.onSurface}]}>
+                Connected apps
+              </Text>
+            </View>
+            {messagingApps.map((app, idx) => {
+              const isExpanded = Boolean(expandedApps[app.id]);
+              const isLast = idx === messagingApps.length - 1;
+              return (
+                <View
                   key={app.id}
-                  index={idx}
-                  count={messagingApps.length}
-                  onPress={() =>
-                    SystemBridge.openMessagingApp(app.packageName, primaryPhone)
-                  }>
-                  <View style={styles.settingRow}>
+                  style={[
+                    styles.connectedCard,
+                    {
+                      backgroundColor: colors.surfaceContainer,
+                      borderWidth: isDark ? 1 : 0,
+                      borderColor: colors.outlineVariant,
+                      borderBottomLeftRadius: isLast ? 20 : 4,
+                      borderBottomRightRadius: isLast ? 20 : 4,
+                    },
+                  ]}>
+                  <Pressable
+                    onPress={() =>
+                      setExpandedApps(prev => ({
+                        ...prev,
+                        [app.id]: !prev[app.id],
+                      }))
+                    }
+                    android_ripple={{color: colors.outlineVariant}}
+                    style={styles.settingRow}>
                     <BrandLogo id={app.id} size={26} />
-                    <Text
+                    <View style={styles.infoTextCol}>
+                      <Text
+                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                        {app.label}
+                      </Text>
+                      {app.id === 'maps' ? (
+                        <Text
+                          style={[
+                            Typography.bodySmall,
+                            {color: colors.onSurfaceVariant},
+                          ]}>
+                          Location sharing
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View
                       style={[
-                        Typography.bodyLarge,
-                        {color: colors.onSurface, flex: 1},
+                        styles.chevronCircle,
+                        {backgroundColor: colors.surfaceContainerHigh},
                       ]}>
-                      {app.label}
-                    </Text>
-                    <AppIcon
-                      name="expand_more"
-                      size={20}
-                      color={colors.onSurfaceVariant}
-                    />
-                  </View>
-                </SegmentedItem>
-              ))}
-            </SegmentedGroup>
-          </>
+                      <AppIcon
+                        name={isExpanded ? 'expand_less' : 'expand_more'}
+                        size={18}
+                        color={colors.onSurfaceVariant}
+                      />
+                    </View>
+                  </Pressable>
+
+                  {isExpanded ? (
+                    <View style={styles.connectedSubList}>
+                      {app.id === 'maps' ? (
+                        <Pressable
+                          onPress={() =>
+                            SystemBridge.openMessagingApp(
+                              app.packageName,
+                              primaryPhone,
+                            )
+                          }
+                          style={styles.connectedSubRow}>
+                          <AppIcon
+                            name="location_on"
+                            size={20}
+                            color={colors.onSurfaceVariant}
+                          />
+                          <Text
+                            style={[
+                              Typography.bodyMedium,
+                              {color: colors.onSurface},
+                            ]}>
+                            Share your real-time location
+                          </Text>
+                        </Pressable>
+                      ) : app.id === 'meet' ? (
+                        <>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.startMeetCall(
+                                app.packageName,
+                                primaryEmail || primaryPhone,
+                                true,
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="videocam"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <View style={styles.infoTextCol}>
+                              <Text
+                                style={[
+                                  Typography.bodyMedium,
+                                  {color: colors.onSurface},
+                                ]}>
+                                Video call on Meet
+                              </Text>
+                              {primaryEmail ? (
+                                <Text
+                                  style={[
+                                    Typography.bodySmall,
+                                    {color: colors.onSurfaceVariant},
+                                  ]}>
+                                  {primaryEmail}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.startMeetCall(
+                                app.packageName,
+                                primaryEmail || primaryPhone,
+                                false,
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="call"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <View style={styles.infoTextCol}>
+                              <Text
+                                style={[
+                                  Typography.bodyMedium,
+                                  {color: colors.onSurface},
+                                ]}>
+                                Voice call on Meet
+                              </Text>
+                              {primaryEmail ? (
+                                <Text
+                                  style={[
+                                    Typography.bodySmall,
+                                    {color: colors.onSurfaceVariant},
+                                  ]}>
+                                  {primaryEmail}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </Pressable>
+                        </>
+                      ) : app.id === 'arunijone_chat' ? (
+                        <>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.openWhatsAppAction(
+                                app.packageName,
+                                primaryPhone,
+                                'message',
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="message"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <Text
+                              style={[
+                                Typography.bodyMedium,
+                                {color: colors.onSurface},
+                              ]}>
+                              Message {primaryPhone}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.openWhatsAppAction(
+                                app.packageName,
+                                primaryPhone,
+                                'voice',
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="call"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <Text
+                              style={[
+                                Typography.bodyMedium,
+                                {color: colors.onSurface},
+                              ]}>
+                              Voice call {primaryPhone}
+                            </Text>
+                          </Pressable>
+                        </>
+                      ) : (
+                        <>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.openWhatsAppAction(
+                                app.packageName,
+                                primaryPhone,
+                                'message',
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="message"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <Text
+                              style={[
+                                Typography.bodyMedium,
+                                {color: colors.onSurface},
+                              ]}>
+                              Message {primaryPhone}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.openWhatsAppAction(
+                                app.packageName,
+                                primaryPhone,
+                                'video',
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="videocam"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <Text
+                              style={[
+                                Typography.bodyMedium,
+                                {color: colors.onSurface},
+                              ]}>
+                              Video call {primaryPhone}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              SystemBridge.openWhatsAppAction(
+                                app.packageName,
+                                primaryPhone,
+                                'voice',
+                              )
+                            }
+                            style={styles.connectedSubRow}>
+                            <AppIcon
+                              name="call"
+                              size={20}
+                              color={colors.onSurfaceVariant}
+                            />
+                            <Text
+                              style={[
+                                Typography.bodyMedium,
+                                {color: colors.onSurface},
+                              ]}>
+                              Voice call {primaryPhone}
+                            </Text>
+                          </Pressable>
+                        </>
+                      )}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
         ) : null}
 
         <ListHeader title="Contact settings" />
@@ -782,7 +1056,7 @@ const InfoRow: React.FC<{
   trailingIcon,
   onTrailingPress,
 }) => {
-  const {colors} = useTheme();
+  const {colors, isDark} = useTheme();
   return (
     <Pressable
       onPress={onPress}
@@ -834,7 +1108,7 @@ const DropdownRow: React.FC<{
   destructive?: boolean;
   onPress: () => void;
 }> = ({icon, label, destructive, onPress}) => {
-  const {colors} = useTheme();
+  const {colors, isDark} = useTheme();
   const tint = destructive ? colors.error : colors.onSurface;
   return (
     <Pressable
@@ -915,6 +1189,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingVertical: 14,
     gap: Spacing.lg,
+  },
+  connectedWrap: {
+    marginHorizontal: Spacing.lg,
+    marginTop: Spacing.lg,
+    gap: 2,
+  },
+  connectedHeader: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 12,
+  },
+  connectedCard: {
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+    overflow: 'hidden',
+  },
+  chevronCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connectedSubList: {
+    paddingLeft: 56,
+    paddingRight: Spacing.lg,
+    paddingBottom: Spacing.md,
+    gap: Spacing.sm,
+  },
+  connectedSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingVertical: 8,
   },
   zoomBackdrop: {
     flex: 1,

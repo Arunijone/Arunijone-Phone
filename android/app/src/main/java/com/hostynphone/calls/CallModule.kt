@@ -94,4 +94,64 @@ class CallModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod fun stopDtmf(callId: String) = CallManager.stopDtmf(callId)
     @ReactMethod fun addListener(eventName: String) {}
     @ReactMethod fun removeListeners(count: Int) {}
+
+    @ReactMethod
+    fun startRecording(number: String, name: String, promise: Promise) {
+        promise.resolve(CallRecorder.start(reactContext, number, name))
+    }
+
+    @ReactMethod
+    fun stopRecording(promise: Promise) {
+        promise.resolve(CallRecorder.stop(reactContext))
+    }
+
+    @ReactMethod
+    fun isRecording(promise: Promise) {
+        promise.resolve(CallRecorder.isRecording)
+    }
+
+    @ReactMethod
+    fun getRecordings(promise: Promise) {
+        promise.resolve(CallRecorder.list(reactContext))
+    }
+
+    @ReactMethod
+    fun deleteRecording(id: String, promise: Promise) {
+        promise.resolve(CallRecorder.delete(reactContext, id))
+    }
+
+    @ReactMethod
+    fun deleteAllRecordings(promise: Promise) {
+        promise.resolve(CallRecorder.deleteAll(reactContext))
+    }
+
+    @ReactMethod
+    fun playRecording(filePath: String, promise: Promise) {
+        promise.resolve(CallRecorder.play(reactContext, filePath))
+    }
+
+    @ReactMethod
+    fun pausePlayback(promise: Promise) {
+        promise.resolve(CallRecorder.pausePlayback())
+    }
+
+    @ReactMethod
+    fun resumePlayback(promise: Promise) {
+        promise.resolve(CallRecorder.resumePlayback())
+    }
+
+    @ReactMethod
+    fun seekPlayback(positionMs: Int, promise: Promise) {
+        promise.resolve(CallRecorder.seekTo(positionMs))
+    }
+
+    @ReactMethod
+    fun getPlaybackStatus(promise: Promise) {
+        promise.resolve(CallRecorder.getPlaybackStatus())
+    }
+
+    @ReactMethod
+    fun stopPlayback() {
+        CallRecorder.stopPlayback()
+    }
 }

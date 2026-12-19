@@ -1,7 +1,8 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -74,6 +75,21 @@ export const EditScreen: React.FC<EditScreenProps> = ({
   const [selectedAccount, setSelectedAccount] =
     useState<ContactAccount | null>(null);
   const [showMore, setShowMore] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const scrollRef = useRef<any>(null);
+
+  useEffect(() => {
+    const s1 = Keyboard.addListener('keyboardDidShow', e => {
+      setKeyboardHeight(e.endCoordinates?.height || 280);
+    });
+    const s2 = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   useEffect(() => {
     ContactsBridge.getAccounts().then(accs => {
@@ -265,10 +281,11 @@ export const EditScreen: React.FC<EditScreenProps> = ({
       </View>
 
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scrollContent,
-          {paddingBottom: Math.max(insets.bottom, 32)},
+          {paddingBottom: Math.max(insets.bottom, 32) + keyboardHeight},
         ]}>
         {!contactId && accounts.length > 0 && selectedAccount ? (
           <View
@@ -544,6 +561,12 @@ export const EditScreen: React.FC<EditScreenProps> = ({
               placeholder="Notes"
               value={notes}
               multiline
+              onFocus={() =>
+                setTimeout(
+                  () => scrollRef.current?.scrollToEnd({animated: true}),
+                  180,
+                )
+              }
               onChangeText={setNotes}
             />
           </View>
@@ -631,6 +654,7 @@ const FieldInput: React.FC<{
   placeholder: string;
   value: string;
   onChangeText: (v: string) => void;
+  onFocus?: () => void;
   keyboardType?: any;
   multiline?: boolean;
   onRemove?: () => void;
@@ -639,6 +663,7 @@ const FieldInput: React.FC<{
   placeholder,
   value,
   onChangeText,
+  onFocus,
   keyboardType,
   multiline,
   onRemove,
@@ -654,6 +679,7 @@ const FieldInput: React.FC<{
       <TextInput
         value={value}
         onChangeText={onChangeText}
+        onFocus={onFocus}
         placeholder={placeholder}
         placeholderTextColor={colors.onSurfaceVariant}
         keyboardType={keyboardType}

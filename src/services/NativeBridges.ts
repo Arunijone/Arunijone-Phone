@@ -3,6 +3,7 @@ import {
   AudioRoute,
   AudioState,
   BlockedNumber,
+  CallRecordingItem,
   CallUi,
   ContactAccount,
   ContactDetail,
@@ -299,6 +300,87 @@ export const CallBridge = {
   stopDtmf(callId: string): void {
     CallModule?.stopDtmf?.(callId);
   },
+  async startRecording(number: string, name: string): Promise<boolean> {
+    if (!CallModule?.startRecording) {
+      return false;
+    }
+    return Boolean(await CallModule.startRecording(number, name));
+  },
+  async stopRecording(): Promise<CallRecordingItem | null> {
+    if (!CallModule?.stopRecording) {
+      return null;
+    }
+    return await CallModule.stopRecording();
+  },
+  async isRecording(): Promise<boolean> {
+    if (!CallModule?.isRecording) {
+      return false;
+    }
+    return Boolean(await CallModule.isRecording());
+  },
+  async getRecordings(): Promise<CallRecordingItem[]> {
+    if (!CallModule?.getRecordings) {
+      return [];
+    }
+    return (await CallModule.getRecordings()) || [];
+  },
+  async deleteRecording(id: string): Promise<boolean> {
+    if (!CallModule?.deleteRecording) {
+      return false;
+    }
+    return Boolean(await CallModule.deleteRecording(id));
+  },
+  async deleteAllRecordings(): Promise<boolean> {
+    if (!CallModule?.deleteAllRecordings) {
+      return false;
+    }
+    return Boolean(await CallModule.deleteAllRecordings());
+  },
+  async playRecording(filePath: string): Promise<boolean> {
+    if (!CallModule?.playRecording) {
+      return false;
+    }
+    return Boolean(await CallModule.playRecording(filePath));
+  },
+  async pausePlayback(): Promise<boolean> {
+    if (!CallModule?.pausePlayback) {
+      return false;
+    }
+    return Boolean(await CallModule.pausePlayback());
+  },
+  async resumePlayback(): Promise<boolean> {
+    if (!CallModule?.resumePlayback) {
+      return false;
+    }
+    return Boolean(await CallModule.resumePlayback());
+  },
+  async seekPlayback(positionMs: number): Promise<boolean> {
+    if (!CallModule?.seekPlayback) {
+      return false;
+    }
+    return Boolean(await CallModule.seekPlayback(Math.max(0, Math.round(positionMs))));
+  },
+  async getPlaybackStatus(): Promise<{
+    isPlaying: boolean;
+    active: boolean;
+    completed: boolean;
+    positionMs: number;
+    durationMs: number;
+  }> {
+    if (!CallModule?.getPlaybackStatus) {
+      return {
+        isPlaying: false,
+        active: false,
+        completed: false,
+        positionMs: 0,
+        durationMs: 0,
+      };
+    }
+    return await CallModule.getPlaybackStatus();
+  },
+  stopPlayback(): void {
+    CallModule?.stopPlayback?.();
+  },
 };
 
 export const SystemBridge = {
@@ -334,6 +416,16 @@ export const SystemBridge = {
   },
   openMessagingApp(packageName: string, number: string): void {
     SystemUtilsModule?.openMessagingApp?.(packageName, number);
+  },
+  startMeetCall(packageName: string, target: string, isVideo: boolean): void {
+    SystemUtilsModule?.startMeetCall?.(packageName, target, isVideo);
+  },
+  openWhatsAppAction(
+    packageName: string,
+    number: string,
+    action: 'message' | 'video' | 'voice',
+  ): void {
+    SystemUtilsModule?.openWhatsAppAction?.(packageName, number, action);
   },
   async getAppVersion(): Promise<string> {
     if (!SystemUtilsModule) {

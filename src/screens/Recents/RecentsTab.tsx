@@ -11,14 +11,15 @@ import {
 } from 'react-native';
 import {AppIcon, Dimensions, IconName, Spacing, Typography, useTheme} from '../../theme';
 import {useApp} from '../../context/AppContext';
-import {CallType, RecentCall} from '../../types';
-import {formatDayHeader, formatRelativeTime, samePhone} from '../../utils/phoneUtils';
+import {CallRecordingItem, CallType, RecentCall} from '../../types';
+import {formatDayHeader, formatDuration, formatRelativeTime, samePhone} from '../../utils/phoneUtils';
 import {ContactAvatar} from '../../components/contacts/ContactAvatar';
 import {SegmentedItem} from '../../components/common/SegmentedGroup';
 import {EmptyState} from '../../components/common/EmptyState';
 import {ConfirmDialog} from '../../components/common/ConfirmDialog';
 import {
   BlockedBridge,
+  CallBridge,
   CallLogBridge,
   DialerBridge,
   SystemBridge,
@@ -32,7 +33,7 @@ interface RecentsTabProps {
   onAddFavorite?: () => void;
 }
 
-type RecentsFilter = 'all' | 'missed' | 'contacts' | 'non_blocked';
+type RecentsFilter = 'all' | 'missed' | 'contacts' | 'non_blocked' | 'recordings';
 
 type RecentRow =
   | {kind: 'day'; key: string; title: string}
@@ -76,6 +77,18 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [menuCall, setMenuCall] = useState<RecentCall | null>(null);
   const [blockTarget, setBlockTarget] = useState<RecentCall | null>(null);
+  const [recordings, setRecordings] = useState<CallRecordingItem[]>([]);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [selectedRecording, setSelectedRecording] = useState<CallRecordingItem | null>(null);
+
+  useEffect(() => {
+    if (filter === 'recordings') {
+      CallBridge.getRecordings().then(setRecordings);
+    } else {
+      CallBridge.stopPlayback();
+      setPlayingId(null);
+    }
+  }, [filter]);
 
   const favorites = useMemo(
     () => (contacts || []).filter(c => c.starred),
@@ -161,6 +174,7 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
     {key: 'missed', label: 'Missed'},
     {key: 'contacts', label: 'Contacts'},
     {key: 'non_blocked', label: 'Non-blocked'},
+    {key: 'recordings', label: 'Recordings'},
   ];
 
   const renderFilterHeader = () => (
@@ -281,23 +295,94 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
 
   return (
     <View style={styles.flexFill}>
-      <FlatList
-        data={rows}
-        keyExtractor={item => item.key}
-        ListHeaderComponent={renderFilterHeader}
-        ListEmptyComponent={
-          <EmptyState
-            icon="history"
-            title={filter === 'missed' ? 'No missed calls' : 'No recent calls'}
-            body={
-              filter === 'missed'
-                ? 'Missed calls will appear here.'
-                : 'Calls you make and receive will appear here.'
-            }
-          />
-        }
-        contentContainerStyle={styles.listContent}
-        renderItem={({item}) => {
+      {filter === 'recordings' ? (
+        <FlatList
+          data={recordings}
+          keyExtractor={item => item.id}
+          ListHeaderComponent={renderFilterHeader}
+          ListEmptyComponent={
+            <EmptyState
+              icon="record"
+              title="No call recordings"
+              body="Tap Record inside More during a call to save a recording here."
+            />
+          }
+          contentContainerStyle={styles.listContent}
+          renderItem={({item, index}) => {
+            const isPlaying = playingId === item.id;
+            const durSec = Math.round(item.durationMs / 1000);
+            return (
+              <View style={styles.entryPad}>
+                <SegmentedItem
+                  index={index}
+                  count={recordings.length}
+                  onPress={() => setSelectedRecording(item)}>
+                  <View style={styles.rowInner}>
+                    <ContactAvatar
+                      name={item.name}
+                      seed={item.name || item.number}
+                      size={42}
+                    />
+                    <View style={styles.rowCenter}>
+                      <Text
+                        numberOfLines={1}
+                        style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                        {item.name}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          Typography.bodySmall,
+                          {color: colors.onSurfaceVariant},
+                        ]}>
+                        {formatDuration(durSec)} · {formatRelativeTime(item.date)}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={async () => {
+                        if (isPlaying) {
+                          CallBridge.stopPlayback();
+                          setPlayingId(null);
+                        } else {
+                          const ok = await CallBridge.playRecording(item.filePath);
+                          setPlayingId(ok ? item.id : null);
+                        }
+                      }}
+                      android_ripple={{
+                        color: colors.outlineVariant,
+                        borderless: true,
+                      }}
+                      style={styles.callBtn}>
+                      <AppIcon
+                        name={isPlaying ? 'stop' : 'play_arrow'}
+                        size={24}
+                        color={colors.primary}
+                      />
+                    </Pressable>
+                  </View>
+                </SegmentedItem>
+              </View>
+            );
+          }}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={item => item.key}
+          ListHeaderComponent={renderFilterHeader}
+          ListEmptyComponent={
+            <EmptyState
+              icon="history"
+              title={filter === 'missed' ? 'No missed calls' : 'No recent calls'}
+              body={
+                filter === 'missed'
+                  ? 'Missed calls will appear here.'
+                  : 'Calls you make and receive will appear here.'
+              }
+            />
+          }
+          contentContainerStyle={styles.listContent}
+          renderItem={({item}) => {
           if (item.kind === 'day') {
             return (
               <Text
@@ -450,6 +535,117 @@ export const RecentsTab: React.FC<RecentsTabProps> = ({
           );
         }}
       />
+      )}
+
+      <Modal
+        visible={selectedRecording !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedRecording(null)}>
+        <Pressable
+          style={styles.menuBackdrop}
+          onPress={() => setSelectedRecording(null)}>
+          {selectedRecording ? (
+            <Pressable
+              style={[
+                styles.recDetailSheet,
+                {backgroundColor: colors.surfaceContainerHigh},
+              ]}
+              onPress={e => e.stopPropagation()}>
+              <View style={styles.recDetailHeader}>
+                <ContactAvatar
+                  name={selectedRecording.name}
+                  seed={selectedRecording.name || selectedRecording.number}
+                  size={48}
+                />
+                <View style={styles.rowCenter}>
+                  <Text style={[Typography.titleLarge, {color: colors.onSurface}]}>
+                    {selectedRecording.name}
+                  </Text>
+                  <Text
+                    style={[
+                      Typography.bodyMedium,
+                      {color: colors.onSurfaceVariant},
+                    ]}>
+                    {selectedRecording.number || 'Recorded call'} ·{' '}
+                    {formatDuration(Math.round(selectedRecording.durationMs / 1000))}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={async () => {
+                    const id = selectedRecording.id;
+                    if (playingId === id) {
+                      CallBridge.stopPlayback();
+                      setPlayingId(null);
+                    }
+                    await CallBridge.deleteRecording(id);
+                    setSelectedRecording(null);
+                    setRecordings(await CallBridge.getRecordings());
+                    ToastAndroid.show('Recording deleted', ToastAndroid.SHORT);
+                  }}>
+                  <AppIcon name="delete" size={22} color={colors.error} />
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={async () => {
+                  const isPlaying = playingId === selectedRecording.id;
+                  if (isPlaying) {
+                    CallBridge.stopPlayback();
+                    setPlayingId(null);
+                  } else {
+                    const ok = await CallBridge.playRecording(
+                      selectedRecording.filePath,
+                    );
+                    setPlayingId(ok ? selectedRecording.id : null);
+                  }
+                }}
+                style={[
+                  styles.playFullBtn,
+                  {backgroundColor: colors.primaryContainer},
+                ]}>
+                <AppIcon
+                  name={playingId === selectedRecording.id ? 'stop' : 'play_arrow'}
+                  size={24}
+                  color={colors.onPrimaryContainer}
+                />
+                <Text
+                  style={[
+                    Typography.labelLarge,
+                    {color: colors.onPrimaryContainer},
+                  ]}>
+                  {playingId === selectedRecording.id
+                    ? 'Stop playback'
+                    : 'Play recording'}
+                </Text>
+              </Pressable>
+
+              <View
+                style={[
+                  styles.transcriptBox,
+                  {backgroundColor: colors.surfaceContainer},
+                ]}>
+                <Text
+                  style={[
+                    Typography.titleSmall,
+                    {color: colors.primary, marginBottom: 6},
+                  ]}>
+                  Call Transcription
+                </Text>
+                <Text
+                  style={[
+                    Typography.bodyMedium,
+                    {color: colors.onSurfaceVariant},
+                  ]}>
+                  Connect a Speech-to-Text backend API (such as Whisper or
+                  Google Cloud STT) to automatically transcribe saved `.m4a`
+                  recordings here.
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
 
       <Modal
         visible={menuCall !== null}
@@ -713,5 +909,28 @@ const styles = StyleSheet.create({
     gap: Spacing.lg,
     paddingHorizontal: Spacing.xl,
     paddingVertical: 14,
+  },
+  recDetailSheet: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  recDetailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  playFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 24,
+  },
+  transcriptBox: {
+    borderRadius: 18,
+    padding: Spacing.lg,
   },
 });

@@ -3,6 +3,7 @@ package com.hostynphone.utils
 import android.app.Activity
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +15,7 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.telecom.PhoneAccount
@@ -117,16 +119,23 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun getInstalledMessagingApps(promise: Promise) {
         val candidates = listOf(
-            Triple("whatsapp", "com.whatsapp", "WhatsApp"),
+            Triple("maps", "com.google.android.apps.maps", "Maps"),
+            Triple("meet", "com.google.android.apps.tachyon", "Meet"),
+            Triple("meet_alt", "com.google.android.apps.meetings", "Meet"),
             Triple("whatsapp_biz", "com.whatsapp.w4b", "WhatsApp Business"),
+            Triple("whatsapp", "com.whatsapp", "WhatsApp"),
             Triple("telegram", "org.telegram.messenger", "Telegram"),
             Triple("signal", "org.thoughtcrime.securesms", "Signal")
         )
         val pm = reactContext.packageManager
         val arr = Arguments.createArray()
-        for ((id, pkg, label) in candidates) {
+        val seenIds = mutableSetOf<String>()
+        for ((rawId, pkg, label) in candidates) {
+            val id = if (rawId == "meet_alt") "meet" else rawId
+            if (id in seenIds) continue
             try {
                 pm.getPackageInfo(pkg, 0)
+                seenIds.add(id)
                 arr.pushMap(Arguments.createMap().apply {
                     putString("id", id)
                     putString("packageName", pkg)
@@ -138,8 +147,137 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(arr)
     }
 
+    private fun findDataRowId(target: String, mimeTypes: List<String>): Pair<Long, String>? {
+        if (target.isBlank() || mimeTypes.isEmpty()) return null
+        val targetDigits = target.filter { it.isDigit() }
+        val tail10 = if (targetDigits.length >= 10) targetDigits.takeLast(10) else targetDigits
+        val placeholders = mimeTypes.joinToString(",") { "?" }
+        val selection = "${ContactsContract.Data.MIMETYPE} IN ($placeholders)"
+        try {
+            reactContext.contentResolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.Data._ID,
+                    ContactsContract.Data.MIMETYPE,
+                    ContactsContract.Data.DATA1,
+                    ContactsContract.Data.DATA3
+                ),
+                selection,
+                mimeTypes.toTypedArray(),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val mime = cursor.getString(1) ?: continue
+                    val d1 = cursor.getString(2).orEmpty()
+                    val d3 = cursor.getString(3).orEmpty()
+                    if (target.contains("@") && (d1.equals(target, true) || d3.equals(target, true))) {
+                        return id to mime
+                    }
+                    val rowDigits = d1.filter { it.isDigit() }
+                    if (tail10.isNotEmpty() && rowDigits.endsWith(tail10)) {
+                        return id to mime
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return null
+    }
+
+    @ReactMethod
+    fun startMeetCall(packageName: String, target: String, isVideo: Boolean) {
+        val pkg = if (packageName.isNotBlank()) packageName else "com.google.android.apps.tachyon"
+        val meetMimes = if (isVideo) {
+            listOf(
+                "vnd.android.cursor.item/com.google.android.apps.tachyon.phone",
+                "vnd.android.cursor.item/com.google.android.apps.meetings.video"
+            )
+        } else {
+            listOf(
+                "vnd.android.cursor.item/com.google.android.apps.tachyon.phone",
+                "vnd.android.cursor.item/com.google.android.apps.meetings.audio"
+            )
+        }
+        val row = findDataRowId(target, meetMimes)
+        if (row != null) {
+            val (dataId, mime) = row
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, dataId), mime)
+                setPackage(pkg)
+                putExtra("com.google.android.apps.tachyon.extra.IS_AUDIO_ONLY", !isVideo)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                reactContext.startActivity(intent)
+                return
+            } catch (_: Exception) {}
+        }
+
+        val uri = if (target.contains("@")) {
+            Uri.parse("mailto:${Uri.encode(target)}")
+        } else {
+            Uri.parse("tel:${Uri.encode(target)}")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(pkg)
+            putExtra("com.google.android.apps.tachyon.extra.IS_AUDIO_ONLY", !isVideo)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            reactContext.startActivity(intent)
+        } catch (_: Exception) {
+            val launch = reactContext.packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) try { reactContext.startActivity(launch) } catch (_: Exception) {}
+        }
+    }
+
+    @ReactMethod
+    fun openWhatsAppAction(packageName: String, number: String, action: String) {
+        val pkg = if (packageName.isNotBlank()) packageName else "com.whatsapp.w4b"
+        val digitsOnly = number.filter { it.isDigit() }
+        if (action == "video" || action == "voice") {
+            val isBiz = pkg == "com.whatsapp.w4b"
+            val mime = when {
+                isBiz && action == "video" -> "vnd.android.cursor.item/vnd.com.whatsapp.w4b.video.call"
+                isBiz && action == "voice" -> "vnd.android.cursor.item/vnd.com.whatsapp.w4b.voip.call"
+                !isBiz && action == "video" -> "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
+                else -> "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+            }
+            val row = findDataRowId(number, listOf(mime))
+            if (row != null) {
+                val (dataId, foundMime) = row
+                val callIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(
+                        ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, dataId),
+                        foundMime
+                    )
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    reactContext.startActivity(callIntent)
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+        openMessagingApp(pkg, number)
+    }
+
     @ReactMethod
     fun openMessagingApp(packageName: String, number: String) {
+        if (packageName == "com.google.android.apps.maps") {
+            val launch = reactContext.packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) try { reactContext.startActivity(launch) } catch (_: Exception) {}
+            return
+        }
+        if (packageName == "com.google.android.apps.tachyon" || packageName == "com.google.android.apps.meetings") {
+            startVideoCall(number)
+            return
+        }
         val clean = number.filter { it.isDigit() || it == '+' }
         val digitsOnly = number.filter { it.isDigit() }
         val uri = when {

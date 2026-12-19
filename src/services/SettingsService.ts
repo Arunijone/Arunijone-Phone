@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS: AppSettingsState = {
     "I'll call you right back.",
     "I'm in a meeting, text me.",
   ],
+  autoRecordUnknown: false,
+  recordRetentionDays: 0,
 };
 
 export async function loadSettings(): Promise<AppSettingsState> {

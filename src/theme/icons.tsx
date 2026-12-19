@@ -79,12 +79,75 @@ export type IconName =
   | 'mic'
   | 'videocam'
   | 'help'
-  | 'accessibility';
+  | 'accessibility'
+  | 'record'
+  | 'play_arrow'
+  | 'stop';
 
 export const BrandLogo: React.FC<{id: string; size?: number}> = ({
   id,
   size = 26,
 }) => {
+  if (id === 'maps') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Circle cx={12} cy={12} r={11} fill="#FFFFFF" />
+        <Path
+          d="M12 3.5c-3.6 0-6.5 2.9-6.5 6.5 0 4.9 6.5 11 6.5 11s6.5-6.1 6.5-11c0-3.6-2.9-6.5-6.5-6.5z"
+          fill="#34A853"
+        />
+        <Path
+          d="M12 3.5c-3.6 0-6.5 2.9-6.5 6.5 0 1.4.4 2.7 1.1 3.8L12 10V3.5z"
+          fill="#EA4335"
+        />
+        <Path
+          d="M12 3.5v6.5l5.4 3.8c.7-1.1 1.1-2.4 1.1-3.8 0-3.6-2.9-6.5-6.5-6.5z"
+          fill="#4285F4"
+        />
+        <Circle cx={12} cy={10} r={2.6} fill="#FFFFFF" />
+      </Svg>
+    );
+  }
+  if (id === 'meet') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Circle cx={12} cy={12} r={11} fill="#FFFFFF" />
+        <Path
+          d="M5 8.5C5 7.4 5.9 6.5 7 6.5h7c1.1 0 2 .9 2 2v7c0 1.1-.9 2-2 2H7c-1.1 0-2-.9-2-2v-7z"
+          fill="#FBBC04"
+        />
+        <Path d="M16 10.5l3.5-2.8c.5-.4 1.2 0 1.2.6v7.4c0 .6-.7 1-1.2.6L16 13.5v-3z" fill="#34A853" />
+      </Svg>
+    );
+  }
+  if (id === 'whatsapp_biz') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path
+          d="M12 2.5A9.5 9.5 0 0 0 3.7 16.7L2.5 21.5l4.9-1.2A9.5 9.5 0 1 0 12 2.5z"
+          fill="#25D366"
+        />
+        <Path
+          d="M9.2 7.5h3.5c1.5 0 2.5.8 2.5 2.1 0 .9-.5 1.6-1.3 1.9 1 .3 1.6 1.1 1.6 2.2 0 1.5-1.1 2.4-2.8 2.4H9.2V7.5zm1.7 3.5h1.6c.7 0 1.1-.4 1.1-1s-.4-1-1.1-1h-1.6v2zm0 3.6h1.7c.8 0 1.3-.4 1.3-1.1s-.5-1.1-1.3-1.1h-1.7v2.2z"
+          fill="#FFFFFF"
+        />
+      </Svg>
+    );
+  }
+  if (id === 'arunijone_chat') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path
+          d="M12 2.5A9.5 9.5 0 0 0 3.7 16.7L2.5 21.5l4.9-1.2A9.5 9.5 0 1 0 12 2.5z"
+          fill="#1A73E8"
+        />
+        <Path
+          d="M12 7.2l-3.6 9.1h1.8l.7-2h2.2l.7 2h1.8L12 7.2zm-.6 5.5l.6-2 .6 2h-1.2z"
+          fill="#FFFFFF"
+        />
+      </Svg>
+    );
+  }
   if (id.startsWith('whatsapp')) {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -269,6 +332,10 @@ const PATHS: Record<IconName, string> = {
     'M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z',
   accessibility:
     'M12 2c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm9 7h-6v13h-2v-6h-2v6H9V9H3V7h18v2z',
+  record:
+    'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-12a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  play_arrow: 'M8 5v14l11-7z',
+  stop: 'M6 6h12v12H6z',
 };
 
 export const AppIcon: React.FC<IconProps> = ({

@@ -159,4 +159,17 @@ export interface AppSettingsState {
   lastBackupError: string | null;
   contactDefaultSim: Record<string, string>;
   quickResponses: string[];
+  autoRecordUnknown: boolean;
+  recordRetentionDays: number;
+}
+
+export interface CallRecordingItem {
+  id: string;
+  fileName: string;
+  filePath: string;
+  number: string;
+  name: string;
+  date: number;
+  durationMs: number;
+  sizeBytes: number;
 }

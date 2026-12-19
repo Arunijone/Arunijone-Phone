@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  ToastAndroid,
   View,
 } from 'react-native';
 import Animated, {
@@ -31,6 +32,7 @@ import {formatDuration} from '../../utils/phoneUtils';
 import {ContactAvatar} from '../../components/contacts/ContactAvatar';
 import {Dialpad} from '../../components/dialpad/Dialpad';
 import {CallBridge} from '../../services/NativeBridges';
+import {requestRecordAudioPermission} from '../../services/PermissionsService';
 
 const QUICK_REPLIES = [
   "Can't talk right now. What's up?",
@@ -54,7 +56,12 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
   const [replyOpen, setReplyOpen] = useState(false);
   const [customReply, setCustomReply] = useState('');
   const [routeMenuOpen, setRouteMenuOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
   const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    CallBridge.isRecording().then(setRecording);
+  }, []);
 
   const pulse = useSharedValue(1);
   const swipeX = useRef(new RNAnimated.Value(0)).current;
@@ -438,14 +445,21 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
         </View>
       ) : null}
 
-      <Text
-        style={[
-          Typography.titleMedium,
-          styles.statusText,
-          {color: colors.onSurfaceVariant},
-        ]}>
-        {statusText}
-      </Text>
+      <View style={styles.statusRow}>
+        <Text
+          style={[
+            Typography.titleMedium,
+            styles.statusText,
+            {color: colors.onSurfaceVariant},
+          ]}>
+          {statusText}
+        </Text>
+        {recording ? (
+          <View style={[styles.recBadge, {backgroundColor: colors.callRed}]}>
+            <Text style={styles.recBadgeText}>● REC</Text>
+          </View>
+        ) : null}
+      </View>
 
       <Text
         numberOfLines={2}
@@ -611,6 +625,50 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
                   <Text
                     style={[Typography.bodyLarge, {color: colors.onSurface}]}>
                     {primary.phase === 'holding' ? 'Resume call' : 'Hold call'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={async () => {
+                    setMoreOpen(false);
+                    if (recording) {
+                      const saved = await CallBridge.stopRecording();
+                      setRecording(false);
+                      ToastAndroid.show(
+                        saved ? 'Recording saved' : 'Recording stopped',
+                        ToastAndroid.SHORT,
+                      );
+                    } else {
+                      const okPerm = await requestRecordAudioPermission();
+                      if (!okPerm) {
+                        ToastAndroid.show(
+                          'Microphone permission required to record',
+                          ToastAndroid.SHORT,
+                        );
+                        return;
+                      }
+                      const started = await CallBridge.startRecording(
+                        primary.number,
+                        primary.name,
+                      );
+                      setRecording(started);
+                      ToastAndroid.show(
+                        started ? 'Recording started' : 'Unable to start recording',
+                        ToastAndroid.SHORT,
+                      );
+                    }
+                  }}
+                  style={styles.moreRow}>
+                  <AppIcon
+                    name={recording ? 'stop' : 'record'}
+                    size={22}
+                    color={recording ? colors.callRed : colors.onSurface}
+                  />
+                  <Text
+                    style={[
+                      Typography.bodyLarge,
+                      {color: recording ? colors.callRed : colors.onSurface},
+                    ]}>
+                    {recording ? 'Stop recording' : 'Record'}
                   </Text>
                 </Pressable>
                 {primary.canMerge ? (
@@ -856,8 +914,22 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     marginBottom: Spacing.md,
   },
-  statusText: {
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     marginTop: Spacing.lg,
+  },
+  statusText: {},
+  recBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  recBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
   callerName: {
     textAlign: 'center',

@@ -59,3 +59,13 @@ export async function requestCallPhonePermission(): Promise<boolean> {
   );
   return res === PermissionsAndroid.RESULTS.GRANTED;
 }
+
+export async function requestRecordAudioPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  const res = await PermissionsAndroid.request(
+    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+  );
+  return res === PermissionsAndroid.RESULTS.GRANTED;
+}

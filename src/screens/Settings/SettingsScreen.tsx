@@ -22,14 +22,20 @@ import {
   useTheme,
 } from '../../theme';
 import {useApp} from '../../context/AppContext';
-import {ContactAccount, MessagingAppInfo, NameOrder, ThemeMode} from '../../types';
+import {
+  CallRecordingItem,
+  ContactAccount,
+  MessagingAppInfo,
+  NameOrder,
+  ThemeMode,
+} from '../../types';
 import {
   ListHeader,
   SegmentedGroup,
   SegmentedItem,
 } from '../../components/common/SegmentedGroup';
 import {ChoiceDialog, ChoiceOption} from '../../components/common/ConfirmDialog';
-import {ContactsBridge, SystemBridge} from '../../services/NativeBridges';
+import {CallBridge, ContactsBridge, SystemBridge} from '../../services/NativeBridges';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -50,8 +56,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [backingUp, setBackingUp] = useState(false);
 
   const [subModal, setSubModal] = useState<
-    'display' | 'sounds' | 'quick_responses' | null
+    'display' | 'sounds' | 'quick_responses' | 'call_recording' | null
   >(null);
+  const [recordings, setRecordings] = useState<CallRecordingItem[]>([]);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [playbackPosMs, setPlaybackPosMs] = useState(0);
+  const [playbackDurMs, setPlaybackDurMs] = useState(0);
+  const [seekBarWidth, setSeekBarWidth] = useState(1);
+
+  useEffect(() => {
+    if (subModal === 'call_recording') {
+      CallBridge.getRecordings().then(setRecordings);
+    } else if (playingId) {
+      CallBridge.stopPlayback();
+      setPlayingId(null);
+      setIsAudioPlaying(false);
+      setPlaybackPosMs(0);
+    }
+  }, [subModal, playingId]);
+
+  useEffect(() => {
+    if (!playingId || subModal !== 'call_recording') {
+      return;
+    }
+    const timer = setInterval(async () => {
+      const st = await CallBridge.getPlaybackStatus();
+      if (!st.active || st.completed) {
+        setPlayingId(null);
+        setIsAudioPlaying(false);
+        setPlaybackPosMs(0);
+        return;
+      }
+      setIsAudioPlaying(st.isPlaying);
+      setPlaybackPosMs(st.positionMs);
+      if (st.durationMs > 0) {
+        setPlaybackDurMs(st.durationMs);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [playingId, subModal]);
   const [choiceModal, setChoiceModal] = useState<{
     title: string;
     options: ChoiceOption<any>[];
@@ -156,7 +200,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <SegmentedGroup>
           <SettingRow
             index={0}
-            count={7}
+            count={8}
             icon="accessibility"
             title="Accessibility"
             summary="System hearing aid & accessibility settings"
@@ -164,7 +208,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={1}
-            count={7}
+            count={8}
             icon="block"
             title="Blocked numbers"
             summary="Manage numbers you won't receive calls from"
@@ -172,7 +216,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={2}
-            count={7}
+            count={8}
             icon="sim_card"
             title="Calling accounts"
             summary="SIM preferences, call forwarding, call waiting"
@@ -180,31 +224,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={3}
-            count={7}
+            count={8}
+            icon="record"
+            title="Call recording"
+            summary={
+              settings.recordRetentionDays === 0
+                ? 'Never delete recordings'
+                : `Keep for ${settings.recordRetentionDays} days`
+            }
+            onPress={() => setSubModal('call_recording')}
+          />
+          <SettingRow
+            index={4}
+            count={8}
             icon="sort"
             title="Display options"
             summary={`${sortLabel(settings.sortOrder)} · ${themeLabel(settings.theme)}`}
             onPress={() => setSubModal('display')}
           />
           <SettingRow
-            index={4}
-            count={7}
+            index={5}
+            count={8}
             icon="message"
             title="Quick responses"
             summary="Edit messages for declining incoming calls"
             onPress={() => setSubModal('quick_responses')}
           />
           <SettingRow
-            index={5}
-            count={7}
+            index={6}
+            count={8}
             icon="volume_up"
             title="Sounds and vibration"
             summary={`Dialpad tones ${settings.dialpadTones ? 'on' : 'off'} · Vibration ${settings.dialpadVibration ? 'on' : 'off'}`}
             onPress={() => setSubModal('sounds')}
           />
           <SettingRow
-            index={6}
-            count={7}
+            index={7}
+            count={8}
             icon="voicemail"
             title="Voicemail"
             summary="Carrier voicemail settings"
@@ -648,6 +704,311 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 />
               ))}
             </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* --- Call Recording Modal --- */}
+      <Modal
+        visible={subModal === 'call_recording'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+            onPress={e => e.stopPropagation()}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: Spacing.md},
+              ]}>
+              Call recording
+            </Text>
+            <SegmentedGroup>
+              <SettingRow
+                index={0}
+                count={3}
+                icon="history"
+                title="Delete recordings"
+                summary={
+                  settings.recordRetentionDays === 0
+                    ? 'Never'
+                    : `After ${settings.recordRetentionDays} days`
+                }
+                onPress={() =>
+                  setChoiceModal({
+                    title: 'Delete recordings',
+                    options: [
+                      {value: 0, label: 'Never'},
+                      {value: 7, label: 'After 7 days'},
+                      {value: 14, label: 'After 14 days'},
+                      {value: 30, label: 'After 30 days'},
+                    ],
+                    selected: settings.recordRetentionDays,
+                    onSelect: v => updateSettings({recordRetentionDays: v}),
+                  })
+                }
+              />
+              <SettingRow
+                index={1}
+                count={3}
+                icon="delete_sweep"
+                title="Delete all recordings now"
+                onPress={async () => {
+                  CallBridge.stopPlayback();
+                  setPlayingId(null);
+                  await CallBridge.deleteAllRecordings();
+                  setRecordings([]);
+                  ToastAndroid.show('All recordings deleted', ToastAndroid.SHORT);
+                }}
+              />
+              <ToggleRow
+                index={2}
+                count={3}
+                icon="record"
+                title="Automatically record unknown numbers"
+                checked={settings.autoRecordUnknown}
+                onChange={v => updateSettings({autoRecordUnknown: v})}
+              />
+            </SegmentedGroup>
+
+            <ListHeader title={`Recorded calls (${recordings.length})`} />
+            {recordings.length === 0 ? (
+              <Text
+                style={[
+                  Typography.bodySmall,
+                  {
+                    color: colors.onSurfaceVariant,
+                    paddingHorizontal: Spacing.lg,
+                    paddingBottom: Spacing.sm,
+                  },
+                ]}>
+                No recordings saved yet. Tap Record during an active call to save one.
+              </Text>
+            ) : (
+              <ScrollView style={{maxHeight: 220}} showsVerticalScrollIndicator>
+                <SegmentedGroup>
+                  {recordings.map((rec, i) => {
+                    const isSelected = playingId === rec.id;
+                    const isPlaying = isSelected && isAudioPlaying;
+                    const totalMs = isSelected && playbackDurMs > 0 ? playbackDurMs : rec.durationMs || 0;
+                    const curMs = isSelected ? playbackPosMs : 0;
+                    const secs = Math.max(0, Math.round(totalMs / 1000));
+                    const curSecs = Math.max(0, Math.round(curMs / 1000));
+                    const fmtTime = (s: number) =>
+                      `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+                    const durLabel = fmtTime(secs);
+                    const dateLabel = rec.date
+                      ? new Date(rec.date).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })
+                      : '';
+                    const progressPct =
+                      totalMs > 0 ? Math.min(100, Math.max(0, (curMs / totalMs) * 100)) : 0;
+
+                    return (
+                      <SegmentedItem
+                        key={rec.id}
+                        index={i}
+                        count={recordings.length}
+                        onPress={async () => {
+                          if (isSelected) {
+                            if (isAudioPlaying) {
+                              await CallBridge.pausePlayback();
+                              setIsAudioPlaying(false);
+                            } else {
+                              const ok = await CallBridge.resumePlayback();
+                              if (ok) {
+                                setIsAudioPlaying(true);
+                              } else {
+                                const started = await CallBridge.playRecording(rec.filePath);
+                                setIsAudioPlaying(started);
+                              }
+                            }
+                          } else {
+                            const ok = await CallBridge.playRecording(rec.filePath);
+                            if (ok) {
+                              setPlayingId(rec.id);
+                              setIsAudioPlaying(true);
+                              setPlaybackPosMs(0);
+                              setPlaybackDurMs(rec.durationMs || 0);
+                            } else {
+                              ToastAndroid.show('Unable to play recording', ToastAndroid.SHORT);
+                            }
+                          }
+                        }}>
+                        <View
+                          style={{
+                            paddingHorizontal: Spacing.lg,
+                            paddingVertical: 12,
+                          }}>
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: Spacing.md,
+                            }}>
+                            <AppIcon
+                              name={isPlaying ? 'pause' : 'play_arrow'}
+                              size={22}
+                              color={colors.primary}
+                            />
+                            <View style={{flex: 1}}>
+                              <Text
+                                numberOfLines={1}
+                                style={[Typography.bodyMedium, {color: colors.onSurface}]}>
+                                {rec.name || rec.number || rec.fileName}
+                              </Text>
+                              <Text
+                                numberOfLines={1}
+                                style={[Typography.bodySmall, {color: colors.onSurfaceVariant}]}>
+                                {[dateLabel, durLabel].filter(Boolean).join(' · ')}
+                              </Text>
+                            </View>
+                            <Pressable
+                              hitSlop={8}
+                              onPress={async () => {
+                                if (isSelected) {
+                                  CallBridge.stopPlayback();
+                                  setPlayingId(null);
+                                  setIsAudioPlaying(false);
+                                  setPlaybackPosMs(0);
+                                }
+                                await CallBridge.deleteRecording(rec.id);
+                                setRecordings(await CallBridge.getRecordings());
+                              }}>
+                              <AppIcon name="delete" size={20} color={colors.error} />
+                            </Pressable>
+                          </View>
+
+                          {isSelected ? (
+                            <View style={{marginTop: 10, gap: 6}}>
+                              <Pressable
+                                onLayout={e => setSeekBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+                                onPress={async e => {
+                                  if (totalMs <= 0) {
+                                    return;
+                                  }
+                                  const ratio = Math.min(
+                                    1,
+                                    Math.max(0, e.nativeEvent.locationX / seekBarWidth),
+                                  );
+                                  const target = Math.round(ratio * totalMs);
+                                  await CallBridge.seekPlayback(target);
+                                  setPlaybackPosMs(target);
+                                }}
+                                style={{
+                                  height: 20,
+                                  justifyContent: 'center',
+                                }}>
+                                <View
+                                  style={{
+                                    height: 5,
+                                    borderRadius: 3,
+                                    backgroundColor: colors.surfaceContainerHighest,
+                                    overflow: 'hidden',
+                                  }}>
+                                  <View
+                                    style={{
+                                      width: `${progressPct}%`,
+                                      height: '100%',
+                                      backgroundColor: colors.primary,
+                                    }}
+                                  />
+                                </View>
+                              </Pressable>
+                              <View
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                }}>
+                                <Text
+                                  style={[
+                                    Typography.labelSmall,
+                                    {color: colors.onSurfaceVariant},
+                                  ]}>
+                                  {fmtTime(curSecs)} / {durLabel}
+                                </Text>
+                                <View style={{flexDirection: 'row', gap: 10}}>
+                                  <Pressable
+                                    hitSlop={6}
+                                    onPress={async () => {
+                                      const target = Math.max(0, curMs - 2000);
+                                      await CallBridge.seekPlayback(target);
+                                      setPlaybackPosMs(target);
+                                    }}
+                                    style={{
+                                      paddingHorizontal: 8,
+                                      paddingVertical: 3,
+                                      borderRadius: 10,
+                                      backgroundColor: colors.surfaceContainerHigh,
+                                    }}>
+                                    <Text
+                                      style={[
+                                        Typography.labelSmall,
+                                        {color: colors.primary},
+                                      ]}>
+                                      -2s
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    hitSlop={6}
+                                    onPress={async () => {
+                                      const target = Math.min(totalMs, curMs + 2000);
+                                      await CallBridge.seekPlayback(target);
+                                      setPlaybackPosMs(target);
+                                    }}
+                                    style={{
+                                      paddingHorizontal: 8,
+                                      paddingVertical: 3,
+                                      borderRadius: 10,
+                                      backgroundColor: colors.surfaceContainerHigh,
+                                    }}>
+                                    <Text
+                                      style={[
+                                        Typography.labelSmall,
+                                        {color: colors.primary},
+                                      ]}>
+                                      +2s
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </View>
+                            </View>
+                          ) : null}
+                        </View>
+                      </SegmentedItem>
+                    );
+                  })}
+                </SegmentedGroup>
+              </ScrollView>
+            )}
+            <Text
+              style={[
+                Typography.bodySmall,
+                {
+                  color: colors.onSurfaceVariant,
+                  paddingHorizontal: Spacing.lg,
+                  paddingTop: Spacing.md,
+                },
+              ]}>
+              Recordings are stored locally on your device. On Android 9+,
+              system restrictions limit direct downlink audio capture for
+              third-party apps; use Speaker for clearest two-way audio.
+            </Text>
           </Pressable>
         </Pressable>
       </Modal>

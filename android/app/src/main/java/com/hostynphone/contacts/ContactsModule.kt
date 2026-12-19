@@ -116,6 +116,27 @@ class ContactsModule(private val reactContext: ReactApplicationContext) :
                 }
             }
 
+            // Attach notes to otherNames so searching by note content matches the contact
+            cr.query(
+                ContactsContract.Data.CONTENT_URI,
+                arrayOf(ContactsContract.Data.CONTACT_ID, Note.NOTE),
+                "${ContactsContract.Data.MIMETYPE} = ?",
+                arrayOf(Note.CONTENT_ITEM_TYPE),
+                null
+            )?.use { c ->
+                val idIdx = c.getColumnIndex(ContactsContract.Data.CONTACT_ID)
+                val noteIdx = c.getColumnIndex(Note.NOTE)
+                while (c.moveToNext()) {
+                    val id = c.getString(idIdx) ?: continue
+                    val note = c.getString(noteIdx)?.trim() ?: continue
+                    if (note.isNotEmpty()) {
+                        val entry = contactsMap[id] ?: continue
+                        @Suppress("UNCHECKED_CAST")
+                        (entry["otherNames"] as MutableList<String>).add(note)
+                    }
+                }
+            }
+
             // Attach nicknames if preferred
             if (preferNicknames) {
                 cr.query(
