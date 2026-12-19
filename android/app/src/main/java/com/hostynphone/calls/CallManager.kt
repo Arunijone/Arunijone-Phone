@@ -36,12 +36,20 @@ object CallManager {
             calls.add(call)
             call.registerCallback(object : Call.Callback() {
                 override fun onStateChanged(call: Call, state: Int) {
+                    if (state != Call.STATE_RINGING) {
+                        AdvancedCallFeatures.stopAll(context)
+                    }
                     emitCalls()
                 }
                 override fun onDetailsChanged(call: Call, details: Call.Details) {
                     emitCalls()
                 }
             })
+            if (call.state == Call.STATE_RINGING) {
+                val num = call.details?.handle?.schemeSpecificPart.orEmpty()
+                val label = resolveDisplayName(context, num).ifEmpty { num }
+                AdvancedCallFeatures.onRingingStarted(context, label)
+            }
             emitCalls()
         }
     }
@@ -49,8 +57,13 @@ object CallManager {
     fun onCallRemoved(call: Call) {
         calls.remove(call)
         callIds.remove(call)
-        if (calls.isEmpty() && CallRecorder.isRecording) {
-            reactContext?.let { CallRecorder.stop(it) }
+        if (calls.isEmpty()) {
+            reactContext?.let {
+                AdvancedCallFeatures.stopAll(it)
+                if (CallRecorder.isRecording) {
+                    CallRecorder.stop(it)
+                }
+            }
         }
         emitCalls()
     }
@@ -119,6 +132,21 @@ object CallManager {
 
     fun stopDtmf(id: String) {
         findCall(id)?.stopDtmfTone()
+    }
+
+    private fun resolveDisplayName(context: Context, number: String): String {
+        if (number.isBlank()) return ""
+        try {
+            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+            context.contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) return c.getString(0).orEmpty()
+            }
+        } catch (_: Exception) {}
+        return ""
     }
 
     fun buildCallsArray(context: Context?): WritableArray {

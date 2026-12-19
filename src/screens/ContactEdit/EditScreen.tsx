@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -14,6 +15,7 @@ import {
   ToastAndroid,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {AppIcon, Dimensions, Spacing, Typography, useTheme} from '../../theme';
 import {useApp} from '../../context/AppContext';
@@ -54,6 +56,8 @@ export const EditScreen: React.FC<EditScreenProps> = ({
   const [notes, setNotes] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [callingCardUri, setCallingCardUri] = useState<string | null>(null);
+  const [callingCardOpen, setCallingCardOpen] = useState(false);
 
   const [phones, setPhones] = useState<TypedValue[]>(
     initialPhone
@@ -99,6 +103,11 @@ export const EditScreen: React.FC<EditScreenProps> = ({
       }
     });
     if (contactId) {
+      AsyncStorage.getItem(`calling_card_${contactId}`).then(uri => {
+        if (uri) {
+          setCallingCardUri(uri);
+        }
+      });
       ContactsBridge.getContactDetail(contactId).then(d => {
         if (d) {
           setGivenName(d.givenName || d.name || '');
@@ -241,6 +250,25 @@ export const EditScreen: React.FC<EditScreenProps> = ({
     setSaving(false);
 
     if (savedId) {
+      if (callingCardUri) {
+        await AsyncStorage.setItem(`calling_card_${savedId}`, callingCardUri);
+        for (const p of cleanPhones) {
+          const d = p.value.replace(/\D/g, '');
+          const k = d.length >= 10 ? d.slice(-10) : d;
+          if (k) {
+            await AsyncStorage.setItem(`calling_card_num_${k}`, callingCardUri);
+          }
+        }
+      } else {
+        await AsyncStorage.removeItem(`calling_card_${savedId}`);
+        for (const p of cleanPhones) {
+          const d = p.value.replace(/\D/g, '');
+          const k = d.length >= 10 ? d.slice(-10) : d;
+          if (k) {
+            await AsyncStorage.removeItem(`calling_card_num_${k}`);
+          }
+        }
+      }
       await refreshAll();
       onSaved(savedId);
     } else {
@@ -312,36 +340,98 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           </View>
         ) : null}
 
-        <Pressable onPress={handlePickPhoto} style={styles.avatarWrap}>
-          <View>
-            <ContactAvatar
-              name={givenName || familyName}
-              photoUri={photoUri}
-              size={92}
-            />
-            <View
-              style={[
-                styles.cameraBadge,
-                {
-                  backgroundColor: colors.primaryContainer,
-                  borderColor: colors.surface,
-                },
-              ]}>
-              <AppIcon
-                name="edit"
-                size={15}
-                color={colors.onPrimaryContainer}
-              />
-            </View>
-          </View>
+        <View
+          style={{
+            marginHorizontal: Spacing.lg,
+            marginBottom: Spacing.lg,
+            borderRadius: 24,
+            padding: Spacing.lg,
+            backgroundColor: colors.surfaceContainer,
+          }}>
           <Text
             style={[
-              Typography.labelLarge,
-              {color: colors.primary, marginTop: 8},
+              Typography.titleSmall,
+              {color: colors.onSurface, marginBottom: Spacing.md},
             ]}>
-            {photoUri ? 'Change picture' : 'Add picture'}
+            Picture & calling card
           </Text>
-        </Pressable>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-around',
+            }}>
+            <Pressable onPress={handlePickPhoto} style={{alignItems: 'center'}}>
+              <View>
+                <ContactAvatar
+                  name={givenName || familyName}
+                  photoUri={photoUri}
+                  size={84}
+                />
+                <View
+                  style={[
+                    styles.cameraBadge,
+                    {
+                      backgroundColor: colors.primaryContainer,
+                      borderColor: colors.surfaceContainer,
+                    },
+                  ]}>
+                  <AppIcon
+                    name="edit"
+                    size={14}
+                    color={colors.onPrimaryContainer}
+                  />
+                </View>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setCallingCardOpen(true)}
+              style={{
+                width: 72,
+                height: 112,
+                borderRadius: 16,
+                backgroundColor: colors.surfaceContainerHigh,
+                overflow: 'hidden',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 1,
+                borderColor: colors.outlineVariant,
+              }}>
+              {callingCardUri ? (
+                <Image
+                  source={{uri: callingCardUri}}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                />
+              ) : (
+                <AppIcon
+                  name="person"
+                  size={28}
+                  color={colors.onSurfaceVariant}
+                />
+              )}
+              <View
+                style={{
+                  position: 'absolute',
+                  top: 6,
+                  right: 6,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  backgroundColor: colors.primaryContainer,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}>
+                <AppIcon
+                  name={callingCardUri ? 'edit' : 'add'}
+                  size={14}
+                  color={colors.onPrimaryContainer}
+                />
+              </View>
+            </Pressable>
+          </View>
+        </View>
 
         <View style={styles.section}>
           <FieldInput
@@ -584,6 +674,146 @@ export const EditScreen: React.FC<EditScreenProps> = ({
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        visible={callingCardOpen}
+        animationType="slide"
+        onRequestClose={() => setCallingCardOpen(false)}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: colors.surface,
+            paddingTop: insets.top,
+            paddingBottom: Math.max(insets.bottom, 20),
+            paddingHorizontal: Spacing.lg,
+          }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              height: 56,
+            }}>
+            <Pressable onPress={() => setCallingCardOpen(false)} hitSlop={8}>
+              <AppIcon name="arrow_back" size={24} color={colors.onSurface} />
+            </Pressable>
+            <Pressable
+              onPress={() => setCallingCardOpen(false)}
+              style={{
+                paddingHorizontal: 18,
+                paddingVertical: 8,
+                borderRadius: 20,
+                backgroundColor: colors.primary,
+              }}>
+              <Text style={[Typography.labelLarge, {color: colors.onPrimary}]}>
+                Done
+              </Text>
+            </Pressable>
+          </View>
+
+          <View
+            style={{
+              flex: 1,
+              marginVertical: 14,
+              borderRadius: 28,
+              backgroundColor: colors.surfaceContainerHigh,
+              overflow: 'hidden',
+              alignItems: 'center',
+              paddingTop: 48,
+            }}>
+            {callingCardUri ? (
+              <>
+                <Image
+                  source={{uri: callingCardUri}}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                />
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {backgroundColor: 'rgba(0,0,0,0.28)'},
+                  ]}
+                />
+              </>
+            ) : null}
+            <Text
+              style={[
+                Typography.labelMedium,
+                {color: callingCardUri ? '#FFFFFF' : colors.onSurfaceVariant},
+              ]}>
+              Incoming call
+            </Text>
+            <Text
+              style={[
+                Typography.headlineMedium,
+                {
+                  color: callingCardUri ? '#FFFFFF' : colors.onSurface,
+                  marginTop: 6,
+                  textAlign: 'center',
+                  paddingHorizontal: 20,
+                },
+              ]}>
+              {[givenName, familyName].filter(Boolean).join(' ') || 'Contact'}
+            </Text>
+          </View>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'center',
+              gap: 14,
+              paddingTop: 8,
+            }}>
+            <Pressable
+              onPress={async () => {
+                const picked = await ContactsBridge.pickContactPhoto();
+                if (picked) {
+                  setCallingCardUri(picked.uri);
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingHorizontal: 20,
+                paddingVertical: 12,
+                borderRadius: 20,
+                backgroundColor: colors.secondaryContainer,
+              }}>
+              <AppIcon
+                name="folder"
+                size={18}
+                color={colors.onSecondaryContainer}
+              />
+              <Text
+                style={[
+                  Typography.labelLarge,
+                  {color: colors.onSecondaryContainer},
+                ]}>
+                Gallery
+              </Text>
+            </Pressable>
+            {callingCardUri ? (
+              <Pressable
+                onPress={() => setCallingCardUri(null)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 20,
+                  paddingVertical: 12,
+                  borderRadius: 20,
+                  backgroundColor: colors.errorContainer,
+                }}>
+                <AppIcon name="delete" size={18} color={colors.error} />
+                <Text style={[Typography.labelLarge, {color: colors.error}]}>
+                  Remove
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={countryPickerIdx !== null}

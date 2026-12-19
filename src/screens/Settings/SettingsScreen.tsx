@@ -11,6 +11,7 @@ import {
   ToastAndroid,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   AppIcon,
@@ -55,7 +56,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 }) => {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
-  const {settings, updateSettings, isDefaultDialer, refreshAll} = useApp();
+  const {settings, updateSettings, isDefaultDialer, contacts, refreshAll} = useApp();
 
   const [accounts, setAccounts] = useState<ContactAccount[]>([]);
   const [messagingApps, setMessagingApps] = useState<MessagingAppInfo[]>([]);
@@ -68,15 +69,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     | 'quick_responses'
     | 'call_recording'
     | 'caller_id_spam'
+    | 'calling_card'
     | null
   >(null);
   const [spamCfg, setSpamCfg] = useState<SpamConfigInfo | null>(null);
   const [isScreeningApp, setIsScreeningApp] = useState(false);
   const [syncingSpam, setSyncingSpam] = useState(false);
+  const [flipToSilence, setFlipToSilence] = useState(false);
+  const [callerIdAnnouncement, setCallerIdAnnouncement] = useState<
+    'never' | 'headset' | 'always'
+  >('never');
 
   useEffect(() => {
     SpamBridge.getSpamConfig().then(setSpamCfg);
     DialerBridge.isCallScreeningApp().then(setIsScreeningApp);
+    SystemBridge.getAdvancedCallSettings().then(adv => {
+      setFlipToSilence(adv.flipToSilence);
+      setCallerIdAnnouncement(adv.callerIdAnnouncement);
+    });
   }, []);
   const [recordings, setRecordings] = useState<CallRecordingItem[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -225,7 +235,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <SegmentedGroup>
           <SettingRow
             index={0}
-            count={8}
+            count={9}
             icon="accessibility"
             title="Accessibility"
             summary="System hearing aid & accessibility settings"
@@ -233,7 +243,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={1}
-            count={8}
+            count={9}
             icon="block"
             title="Blocked numbers"
             summary="Manage numbers you won't receive calls from"
@@ -241,7 +251,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={2}
-            count={8}
+            count={9}
             icon="sim_card"
             title="Calling accounts"
             summary="SIM preferences, call forwarding, call waiting"
@@ -249,7 +259,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={3}
-            count={8}
+            count={9}
             icon="record"
             title="Call recording"
             summary={
@@ -261,7 +271,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={4}
-            count={8}
+            count={9}
             icon="sort"
             title="Display options"
             summary={`${sortLabel(settings.sortOrder)} · ${themeLabel(settings.theme)}`}
@@ -269,7 +279,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={5}
-            count={8}
+            count={9}
             icon="message"
             title="Quick responses"
             summary="Edit messages for declining incoming calls"
@@ -277,7 +287,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={6}
-            count={8}
+            count={9}
             icon="volume_up"
             title="Sounds and vibration"
             summary={`Dialpad tones ${settings.dialpadTones ? 'on' : 'off'} · Vibration ${settings.dialpadVibration ? 'on' : 'off'}`}
@@ -285,11 +295,66 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <SettingRow
             index={7}
-            count={8}
+            count={9}
             icon="voicemail"
             title="Voicemail"
             summary="Carrier voicemail settings"
             onPress={() => SystemBridge.openVoicemailSettings()}
+          />
+          <SettingRow
+            index={8}
+            count={9}
+            icon="face"
+            title="Calling card"
+            summary="Customize how contacts appear during calls"
+            onPress={() => setSubModal('calling_card')}
+          />
+        </SegmentedGroup>
+
+        {/* --- Advanced --- */}
+        <ListHeader title="Advanced" />
+        <SegmentedGroup>
+          <SettingRow
+            index={0}
+            count={2}
+            icon="campaign"
+            title="Caller ID announcement"
+            summary={
+              callerIdAnnouncement === 'always'
+                ? 'Always'
+                : callerIdAnnouncement === 'headset'
+                ? 'Only when using a headset'
+                : 'Never'
+            }
+            onPress={() =>
+              setChoiceModal({
+                title: 'Announce caller ID',
+                options: [
+                  {value: 'always', label: 'Always'},
+                  {value: 'headset', label: 'Only when using a headset'},
+                  {value: 'never', label: 'Never'},
+                ],
+                selected: callerIdAnnouncement,
+                onSelect: async v => {
+                  setCallerIdAnnouncement(v);
+                  await SystemBridge.setAdvancedCallSettings({
+                    callerIdAnnouncement: v,
+                  });
+                },
+              })
+            }
+          />
+          <ToggleRow
+            index={1}
+            count={2}
+            icon="vibration"
+            title="Flip To Silence"
+            summary="Place phone face down on a flat surface to silence incoming calls"
+            checked={flipToSilence}
+            onChange={async v => {
+              setFlipToSilence(v);
+              await SystemBridge.setAdvancedCallSettings({flipToSilence: v});
+            }}
           />
         </SegmentedGroup>
 
@@ -1149,6 +1214,95 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 }}
               />
             </SegmentedGroup>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={subModal === 'calling_card'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubModal(null)}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setSubModal(null)}>
+          <Pressable
+            onPress={() => {}}
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surfaceContainerLow,
+                paddingBottom: Math.max(insets.bottom, 20),
+                maxHeight: '78%',
+              },
+            ]}>
+            <Text
+              style={[
+                Typography.titleLarge,
+                {color: colors.onSurface, marginBottom: 4},
+              ]}>
+              Calling card
+            </Text>
+            <Text
+              style={[
+                Typography.bodySmall,
+                {color: colors.onSurfaceVariant, marginBottom: Spacing.md},
+              ]}>
+              Tap any contact to set a full-screen incoming call photo
+            </Text>
+            <ScrollView showsVerticalScrollIndicator>
+              <SegmentedGroup>
+                {(contacts || []).slice(0, 40).map((c, idx, arr) => (
+                  <SegmentedItem
+                    key={c.id}
+                    index={idx}
+                    count={arr.length}
+                    onPress={async () => {
+                      const picked = await ContactsBridge.pickContactPhoto();
+                      if (!picked) {
+                        return;
+                      }
+                      await AsyncStorage.setItem(`calling_card_${c.id}`, picked.uri);
+                      for (const num of c.numbers) {
+                        const d = num.replace(/\D/g, '');
+                        const k = d.length >= 10 ? d.slice(-10) : d;
+                        if (k) {
+                          await AsyncStorage.setItem(`calling_card_num_${k}`, picked.uri);
+                        }
+                      }
+                      ToastAndroid.show(
+                        `Calling card set for ${c.name}`,
+                        ToastAndroid.SHORT,
+                      );
+                    }}>
+                    <View style={styles.row}>
+                      <View style={styles.rowText}>
+                        <Text
+                          numberOfLines={1}
+                          style={[Typography.bodyLarge, {color: colors.onSurface}]}>
+                          {c.name}
+                        </Text>
+                        {c.numbers[0] ? (
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              Typography.bodySmall,
+                              {color: colors.onSurfaceVariant},
+                            ]}>
+                            {c.numbers[0]}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <AppIcon
+                        name="edit"
+                        size={18}
+                        color={colors.onSurfaceVariant}
+                      />
+                    </View>
+                  </SegmentedItem>
+                ))}
+              </SegmentedGroup>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>

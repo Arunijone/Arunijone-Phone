@@ -491,6 +491,24 @@ export const SystemBridge = {
   startVideoCall(number: string): void {
     SystemUtilsModule?.startVideoCall?.(number);
   },
+  async getAdvancedCallSettings(): Promise<{
+    flipToSilence: boolean;
+    callerIdAnnouncement: 'never' | 'headset' | 'always';
+  }> {
+    if (!SystemUtilsModule?.getAdvancedCallSettings) {
+      return {flipToSilence: false, callerIdAnnouncement: 'never'};
+    }
+    return await SystemUtilsModule.getAdvancedCallSettings();
+  },
+  async setAdvancedCallSettings(patch: {
+    flipToSilence?: boolean;
+    callerIdAnnouncement?: 'never' | 'headset' | 'always';
+  }): Promise<boolean> {
+    if (!SystemUtilsModule?.setAdvancedCallSettings) {
+      return false;
+    }
+    return Boolean(await SystemUtilsModule.setAdvancedCallSettings(patch));
+  },
 };
 
 export const SpamBridge = {

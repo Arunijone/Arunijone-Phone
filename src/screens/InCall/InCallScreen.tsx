@@ -19,6 +19,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AppIcon,
   IconName,
@@ -78,6 +79,20 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
       : undefined;
 
   const isRinging = primary?.phase === 'ringing';
+  const [callingCardUri, setCallingCardUri] = useState<string | null>(null);
+
+  useEffect(() => {
+    const raw = primary?.number || '';
+    const digits = raw.replace(/\D/g, '');
+    const key = digits.length >= 10 ? digits.slice(-10) : digits;
+    if (!key) {
+      setCallingCardUri(null);
+      return;
+    }
+    AsyncStorage.getItem(`calling_card_num_${key}`)
+      .then(v => setCallingCardUri(v))
+      .catch(() => setCallingCardUri(null));
+  }, [primary?.number]);
   const isActive = primary?.phase === 'active';
   const canUseKeypad =
     primary?.phase === 'active' ||
@@ -201,7 +216,8 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
 
   // --- Full-bleed Google Phone M3 Expressive Incoming Call UI ---
   if (isRinging) {
-    const hasPhoto = Boolean(primary.photoUri);
+    const bgPhotoUri = callingCardUri || primary.photoUri;
+    const hasPhoto = Boolean(bgPhotoUri);
     const fgColor = hasPhoto ? '#FFFFFF' : colors.onSurface;
     const subColor = hasPhoto ? 'rgba(255,255,255,0.88)' : colors.onSurfaceVariant;
 
@@ -214,7 +230,7 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
         {hasPhoto ? (
           <>
             <Image
-              source={{uri: primary.photoUri!}}
+              source={{uri: bgPhotoUri!}}
               style={StyleSheet.absoluteFill}
               resizeMode="cover"
             />
@@ -233,6 +249,18 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
           <View style={styles.incomingHeader}>
             <View style={styles.hdRow}>
               <AppIcon name="call" size={16} color={fgColor} />
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: fgColor,
+                  borderRadius: 4,
+                  paddingHorizontal: 4,
+                  paddingVertical: 1,
+                }}>
+                <Text style={{fontSize: 9, fontWeight: '700', color: fgColor}}>
+                  HD
+                </Text>
+              </View>
               <Text style={[Typography.labelLarge, {color: fgColor}]}>
                 Incoming call
               </Text>
@@ -246,51 +274,45 @@ export const InCallScreen: React.FC<{onAddCallPress?: () => void}> = ({
               ]}>
               {primary.name}
             </Text>
-            {primary.label ? (
-              <Text style={[Typography.bodyLarge, {color: subColor}]}>
-                Mobile · {primary.label}
-              </Text>
-            ) : null}
+            <Text style={[Typography.bodyLarge, {color: subColor}]}>
+              {primary.label && primary.label !== primary.number
+                ? `${primary.label} · `
+                : 'Mobile · '}
+              {primary.number}
+            </Text>
           </View>
 
-          {!hasPhoto ? (
-            <>
-              <View style={styles.avatarArea}>
-                <Animated.View
-                  style={[
-                    styles.pulseRing,
-                    {backgroundColor: colors.surfaceContainerHighest},
-                    ringAnimStyle,
-                  ]}>
-                  <ContactAvatar
-                    name={primary.name}
-                    seed={primary.name || primary.number}
-                    size={124}
-                  />
-                </Animated.View>
-              </View>
-              <View style={styles.spacer} />
-            </>
-          ) : (
-            <View style={styles.spacer} />
-          )}
+          <View style={styles.spacer} />
 
           <View style={styles.incomingBottom}>
-            <Pressable
-              onPress={() => setReplyOpen(true)}
-              style={[
-                styles.messageChip,
-                {backgroundColor: colors.surfaceContainerHigh},
-              ]}>
-              <AppIcon
-                name="message"
-                size={18}
-                color={colors.onSurface}
-              />
-              <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
-                Message
-              </Text>
-            </Pressable>
+            <View style={{flexDirection: 'row', gap: 12}}>
+              <Pressable
+                onPress={() => {
+                  CallBridge.rejectCall(primary.id, 'Is this urgent?');
+                  ToastAndroid.show('Sent "Is this urgent?"', ToastAndroid.SHORT);
+                }}
+                style={[
+                  styles.messageChip,
+                  {backgroundColor: colors.surfaceContainerLowest},
+                ]}>
+                <AppIcon name="call" size={17} color={colors.onSurface} />
+                <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
+                  Urgent?
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setReplyOpen(true)}
+                style={[
+                  styles.messageChip,
+                  {backgroundColor: colors.surfaceContainerLowest},
+                ]}>
+                <AppIcon name="message" size={17} color={colors.onSurface} />
+                <Text style={[Typography.labelLarge, {color: colors.onSurface}]}>
+                  Message
+                </Text>
+              </Pressable>
+            </View>
 
             <View
               style={[

@@ -490,6 +490,22 @@ class SystemUtilsModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun getAdvancedCallSettings(promise: Promise) {
+        promise.resolve(Arguments.createMap().apply {
+            putBoolean("flipToSilence", com.hostynphone.calls.AdvancedCallFeatures.isFlipToSilenceEnabled(reactContext))
+            putString("callerIdAnnouncement", com.hostynphone.calls.AdvancedCallFeatures.getCallerIdAnnouncementMode(reactContext))
+        })
+    }
+
+    @ReactMethod
+    fun setAdvancedCallSettings(map: ReadableMap, promise: Promise) {
+        val flip = if (map.hasKey("flipToSilence")) map.getBoolean("flipToSilence") else null
+        val ann = if (map.hasKey("callerIdAnnouncement")) map.getString("callerIdAnnouncement") else null
+        com.hostynphone.calls.AdvancedCallFeatures.saveSettings(reactContext, flip, ann)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
     fun startVideoCall(number: String) {
         val pm = reactContext.packageManager
         val digitsOnly = number.filter { it.isDigit() }
